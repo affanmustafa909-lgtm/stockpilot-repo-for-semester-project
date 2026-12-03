@@ -18,17 +18,19 @@ export type NavPage =
 
 export type StoreRoute =
   | { page: 'home' }
-  | { page: 'shop'; categoryId?: string; search?: string; filter?: 'featured' | 'offers' | 'all' }
+  | { page: 'shop'; categoryId?: string; search?: string; filter?: 'featured' | 'offers' | 'new' | 'all' }
   | { page: 'categories' }
   | { page: 'product'; productId: string }
   | { page: 'cart' }
   | { page: 'checkout' }
   | { page: 'auth'; mode?: 'login' | 'register' | 'forgot' }
-  | { page: 'account'; tab?: 'orders' | 'profile' | 'addresses'; orderId?: string };
+  | { page: 'account'; tab?: 'orders' | 'profile' | 'addresses'; orderId?: string }
+  | { page: 'info'; slug: 'about' | 'contact' | 'faq' | 'returns' | 'privacy' | 'terms' };
 
 export interface AdminProfile {
   id: string;
   uid: string | null;
+  loginId: string;
   email: string;
   fullName: string;
   role: string;
@@ -44,6 +46,7 @@ export interface AdminProfile {
   profilePicture: string | null;
   hasPasswordSet: boolean;
   passwordUpdatedAt: string | null;
+  mustChangePassword: boolean;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -102,6 +105,8 @@ export interface StorefrontProduct {
   quantity: number;
   minStockLevel: number;
   isFeatured: boolean;
+  ratingCount?: number;
+  averageRating?: number;
   createdAt: string;
 }
 
@@ -207,6 +212,40 @@ export type OnlineOrderStatus =
   | 'Rejected'
   | 'Returned';
 
+export type OnlinePaymentStatus =
+  | 'unpaid'
+  | 'PENDING_VERIFICATION'
+  | 'paid'
+  | 'rejected'
+  | 'refunded';
+
+export type ReceiptVerificationStatus = 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+
+export interface PaymentReceiptSummary {
+  id: string;
+  orderId: string | null;
+  paymentMethod: string;
+  originalFilename: string;
+  mimeType: string;
+  fileSize: number;
+  senderBank: string;
+  transactionReference: string;
+  verificationStatus: ReceiptVerificationStatus;
+  rejectionReason: string;
+  reviewedAt: string | null;
+  uploadedAt: string;
+  fileUrl: string;
+}
+
+export interface BankTransferDetails {
+  bankName: string;
+  accountTitle: string;
+  accountNumber: string;
+  iban: string;
+  raastId: string;
+  instructions: string;
+}
+
 export interface OnlineOrderHistoryEntry {
   id: string;
   previousStatus: string | null;
@@ -231,8 +270,8 @@ export interface OnlineOrderSummary {
   courierName: string;
   trackingNumber: string;
   shippingStatus: string;
-  paymentMethod: 'COD' | 'JazzCash' | 'Easypaisa' | 'Bank Transfer';
-  paymentStatus: 'unpaid' | 'paid' | 'refunded';
+  paymentMethod: 'COD' | 'Bank Transfer' | (string & {});
+  paymentStatus: OnlinePaymentStatus;
   paymentProvider?: string;
   orderStatus: OnlineOrderStatus;
   subtotal: string;
@@ -266,6 +305,7 @@ export interface OnlineOrderDetail extends OnlineOrderSummary {
   deliveredAt?: string | null;
   cancelledAt?: string | null;
   history?: OnlineOrderHistoryEntry[];
+  paymentReceipts?: PaymentReceiptSummary[];
   items: Array<{
     id: string;
     productId: string;
@@ -295,7 +335,7 @@ export interface StorefrontHomeData {
     country: string;
     businessPhone: string;
     currency: string;
-    email: string;
+    email?: string;
   };
   shipping: ShippingSettings;
   deliveryZones: DeliveryZone[];
@@ -430,6 +470,9 @@ export interface PaginatedResponse<T> {
   paymentSummary?: {
     unpaidCount: number;
     unpaidAmount: number;
+    pendingVerificationCount?: number;
+    pendingVerificationAmount?: number;
+    rejectedCount?: number;
     paidCount: number;
     paidAmount: number;
     refundedCount: number;

@@ -1,29 +1,85 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Logo } from './components/ui/Logo.tsx';
 import { AuthProvider, useAuth } from './contexts/AuthContext.tsx';
 import { CartProvider } from './contexts/CartContext.tsx';
 import { CustomerAuthProvider } from './contexts/CustomerAuthContext.tsx';
 import { ToastProvider } from './contexts/ToastContext.tsx';
-import { DashboardLayout } from './layouts/DashboardLayout.tsx';
-import { CategoriesPage } from './pages/CategoriesPage.tsx';
-import { CouponsPage } from './pages/CouponsPage.tsx';
-import { CustomersPage } from './pages/CustomersPage.tsx';
-import { DashboardPage } from './pages/DashboardPage.tsx';
-import { DeliveryZonesPage } from './pages/DeliveryZonesPage.tsx';
-import { InventoryPage } from './pages/InventoryPage.tsx';
-import { InvoicesPage } from './pages/InvoicesPage.tsx';
-import { LoginPage } from './pages/LoginPage.tsx';
-import { OnlineOrdersPage } from './pages/OnlineOrdersPage.tsx';
-import { OnlineStorePage } from './pages/OnlineStorePage.tsx';
-import { ProductsPage } from './pages/ProductsPage.tsx';
-import { PurchasesPage } from './pages/PurchasesPage.tsx';
-import { ReportsPage } from './pages/ReportsPage.tsx';
-import { SalesPage } from './pages/SalesPage.tsx';
-import { SettingsPage } from './pages/SettingsPage.tsx';
-import { ShippingSettingsPage } from './pages/ShippingSettingsPage.tsx';
-import { SuppliersPage } from './pages/SuppliersPage.tsx';
-import { StorefrontShell } from './storefront/StorefrontShell.tsx';
 import type { NavPage, StoreRoute } from './types/index.ts';
+
+const StorefrontShell = lazy(() =>
+  import('./storefront/StorefrontShell.tsx').then((m) => ({ default: m.StorefrontShell }))
+);
+const DashboardLayout = lazy(() =>
+  import('./layouts/DashboardLayout.tsx').then((m) => ({ default: m.DashboardLayout }))
+);
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage.tsx').then((m) => ({ default: m.LoginPage }))
+);
+const ForcePasswordChangeScreen = lazy(() =>
+  import('./components/auth/ForcePasswordChangeScreen.tsx').then((m) => ({
+    default: m.ForcePasswordChangeScreen,
+  }))
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage.tsx').then((m) => ({ default: m.DashboardPage }))
+);
+const ProductsPage = lazy(() =>
+  import('./pages/ProductsPage.tsx').then((m) => ({ default: m.ProductsPage }))
+);
+const CategoriesPage = lazy(() =>
+  import('./pages/CategoriesPage.tsx').then((m) => ({ default: m.CategoriesPage }))
+);
+const SuppliersPage = lazy(() =>
+  import('./pages/SuppliersPage.tsx').then((m) => ({ default: m.SuppliersPage }))
+);
+const PurchasesPage = lazy(() =>
+  import('./pages/PurchasesPage.tsx').then((m) => ({ default: m.PurchasesPage }))
+);
+const SalesPage = lazy(() =>
+  import('./pages/SalesPage.tsx').then((m) => ({ default: m.SalesPage }))
+);
+const InvoicesPage = lazy(() =>
+  import('./pages/InvoicesPage.tsx').then((m) => ({ default: m.InvoicesPage }))
+);
+const InventoryPage = lazy(() =>
+  import('./pages/InventoryPage.tsx').then((m) => ({ default: m.InventoryPage }))
+);
+const ReportsPage = lazy(() =>
+  import('./pages/ReportsPage.tsx').then((m) => ({ default: m.ReportsPage }))
+);
+const OnlineStorePage = lazy(() =>
+  import('./pages/OnlineStorePage.tsx').then((m) => ({ default: m.OnlineStorePage }))
+);
+const OnlineOrdersPage = lazy(() =>
+  import('./pages/OnlineOrdersPage.tsx').then((m) => ({ default: m.OnlineOrdersPage }))
+);
+const CustomersPage = lazy(() =>
+  import('./pages/CustomersPage.tsx').then((m) => ({ default: m.CustomersPage }))
+);
+const DeliveryZonesPage = lazy(() =>
+  import('./pages/DeliveryZonesPage.tsx').then((m) => ({ default: m.DeliveryZonesPage }))
+);
+const ShippingSettingsPage = lazy(() =>
+  import('./pages/ShippingSettingsPage.tsx').then((m) => ({ default: m.ShippingSettingsPage }))
+);
+const CouponsPage = lazy(() =>
+  import('./pages/CouponsPage.tsx').then((m) => ({ default: m.CouponsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage }))
+);
+
+function RouteLoader({ label = 'Loading StockPilot...' }: { label?: string }) {
+  return (
+    <div className="flex min-h-[50vh] flex-col items-center justify-center p-8">
+      <Logo size="md" />
+      <div className="mt-4 h-1.5 w-36 overflow-hidden rounded-full bg-slate-200">
+        <div className="h-full w-1/2 animate-pulse rounded-full bg-emerald-600" />
+      </div>
+      <p className="mt-2.5 text-xs font-medium text-slate-500">{label}</p>
+    </div>
+  );
+}
 
 const VALID_ADMIN_PAGES = new Set<NavPage>([
   'dashboard',
@@ -66,13 +122,27 @@ function readStoreRouteFromLocation(): StoreRoute {
       page: 'shop',
       categoryId: params.get('categoryId') || undefined,
       search: params.get('search') || undefined,
-      filter: filter === 'featured' || filter === 'offers' ? filter : 'all',
+      filter:
+        filter === 'featured' || filter === 'offers' || filter === 'new' ? filter : 'all',
     };
   }
   if (path === '/categories') return { page: 'categories' };
   if (path.startsWith('/product/')) {
     const id = path.slice('/product/'.length).trim();
     if (id) return { page: 'product', productId: id };
+  }
+  if (path.startsWith('/info/')) {
+    const slug = path.slice('/info/'.length).trim();
+    if (
+      slug === 'about' ||
+      slug === 'contact' ||
+      slug === 'faq' ||
+      slug === 'returns' ||
+      slug === 'privacy' ||
+      slug === 'terms'
+    ) {
+      return { page: 'info', slug };
+    }
   }
   if (path === '/cart') return { page: 'cart' };
   if (path === '/checkout') return { page: 'checkout' };
@@ -110,6 +180,8 @@ function buildUrlForStoreRoute(route: StoreRoute): string {
       return '/categories';
     case 'product':
       return `/product/${route.productId}`;
+    case 'info':
+      return `/info/${route.slug}`;
     case 'cart':
       return '/cart';
     case 'checkout':
@@ -145,6 +217,12 @@ function StockPilotAdminShell({ onOpenStorefront }: { onOpenStorefront: () => vo
     }
   }, []);
 
+  useEffect(() => {
+    if (adminProfile && !window.location.hash) {
+      window.history.replaceState({}, '', `/admin#/${activePage}`);
+    }
+  }, [adminProfile, activePage]);
+
   if (loading) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-6">
@@ -158,30 +236,46 @@ function StockPilotAdminShell({ onOpenStorefront }: { onOpenStorefront: () => vo
   }
 
   if (!adminProfile) {
-    return <LoginPage onOpenStorefront={onOpenStorefront} />;
+    return (
+      <Suspense fallback={<RouteLoader label="Loading sign-in..." />}>
+        <LoginPage onOpenStorefront={onOpenStorefront} />
+      </Suspense>
+    );
+  }
+
+  if (adminProfile.mustChangePassword) {
+    return (
+      <Suspense fallback={<RouteLoader label="Loading security update..." />}>
+        <ForcePasswordChangeScreen />
+      </Suspense>
+    );
   }
 
   return (
-    <DashboardLayout activePage={activePage} onNavigate={navigate} onOpenStorefront={onOpenStorefront}>
-      {activePage === 'dashboard' && <DashboardPage onNavigate={navigate} />}
-      {activePage === 'products' && <ProductsPage />}
-      {activePage === 'categories' && <CategoriesPage />}
-      {activePage === 'suppliers' && <SuppliersPage />}
-      {activePage === 'purchases' && <PurchasesPage />}
-      {activePage === 'sales' && <SalesPage />}
-      {activePage === 'invoices' && <InvoicesPage />}
-      {activePage === 'inventory' && <InventoryPage />}
-      {activePage === 'reports' && <ReportsPage />}
-      {activePage === 'online-store' && (
-        <OnlineStorePage onNavigate={navigate} onOpenStorefront={onOpenStorefront} />
-      )}
-      {activePage === 'online-orders' && <OnlineOrdersPage />}
-      {activePage === 'customers' && <CustomersPage />}
-      {activePage === 'delivery' && <DeliveryZonesPage />}
-      {activePage === 'shipping-settings' && <ShippingSettingsPage />}
-      {activePage === 'coupons' && <CouponsPage />}
-      {activePage === 'settings' && <SettingsPage />}
-    </DashboardLayout>
+    <Suspense fallback={<RouteLoader label="Loading admin workspace..." />}>
+      <DashboardLayout activePage={activePage} onNavigate={navigate} onOpenStorefront={onOpenStorefront}>
+        <Suspense fallback={<div className="h-64 animate-pulse rounded-xl bg-slate-100" />}>
+          {activePage === 'dashboard' && <DashboardPage onNavigate={navigate} />}
+          {activePage === 'products' && <ProductsPage />}
+          {activePage === 'categories' && <CategoriesPage />}
+          {activePage === 'suppliers' && <SuppliersPage />}
+          {activePage === 'purchases' && <PurchasesPage />}
+          {activePage === 'sales' && <SalesPage />}
+          {activePage === 'invoices' && <InvoicesPage />}
+          {activePage === 'inventory' && <InventoryPage />}
+          {activePage === 'reports' && <ReportsPage />}
+          {activePage === 'online-store' && (
+            <OnlineStorePage onNavigate={navigate} onOpenStorefront={onOpenStorefront} />
+          )}
+          {activePage === 'online-orders' && <OnlineOrdersPage />}
+          {activePage === 'customers' && <CustomersPage />}
+          {activePage === 'delivery' && <DeliveryZonesPage />}
+          {activePage === 'shipping-settings' && <ShippingSettingsPage />}
+          {activePage === 'coupons' && <CouponsPage />}
+          {activePage === 'settings' && <SettingsPage />}
+        </Suspense>
+      </DashboardLayout>
+    </Suspense>
   );
 }
 
@@ -234,11 +328,13 @@ function DualAppRouter() {
   }
 
   return (
-    <StorefrontShell
-      route={storeRoute}
-      onNavigate={navigateStore}
-      onOpenAdmin={openAdminPortal}
-    />
+    <Suspense fallback={<RouteLoader label="Loading StockPilot Store..." />}>
+      <StorefrontShell
+        route={storeRoute}
+        onNavigate={navigateStore}
+        onOpenAdmin={openAdminPortal}
+      />
+    </Suspense>
   );
 }
 

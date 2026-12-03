@@ -57,9 +57,9 @@ export function InvoiceModal({
   const effectiveCurrency = currency || invoice?.business.currency || 'PKR';
   const effectiveDateFormat = dateFormat || invoice?.business.dateFormat || 'DD-MM-YYYY';
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     if (!invoice) return;
-    downloadInvoicePdf(invoice, effectiveCurrency, effectiveDateFormat);
+    await downloadInvoicePdf(invoice, effectiveCurrency, effectiveDateFormat);
     showToast(`Downloaded ${invoice.invoiceNumber}.pdf`, 'success');
   };
 

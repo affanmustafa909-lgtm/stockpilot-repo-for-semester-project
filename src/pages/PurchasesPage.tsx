@@ -327,7 +327,7 @@ export function PurchasesPage() {
       {/* Toolbar & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-1 flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] flex-1 max-w-xs">
+          <div className="relative w-full min-w-0 sm:min-w-[220px] sm:flex-1 sm:max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -348,7 +348,7 @@ export function PurchasesPage() {
               setPage(1);
             }}
             aria-label="Filter by supplier"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           >
             <option value="all">All Suppliers</option>
             {suppliers.map((s) => (
@@ -365,7 +365,7 @@ export function PurchasesPage() {
               setPage(1);
             }}
             aria-label="Filter by payment status"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           >
             <option value="all">All Payment Statuses</option>
             <option value="paid">Paid</option>
@@ -381,7 +381,7 @@ export function PurchasesPage() {
               setPage(1);
             }}
             aria-label="From date"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           />
           <input
             type="date"
@@ -391,7 +391,7 @@ export function PurchasesPage() {
               setPage(1);
             }}
             aria-label="To date"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           />
         </div>
 

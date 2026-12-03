@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { requireSameOriginOnCookieMutations } from './server/middleware/csrf.ts';
 import { apiRouter } from './server/routes/api.ts';
 import { storeRouter } from './server/routes/storeRoutes.ts';
+import { logAssistantProviderStartupStatus } from './server/services/assistantService.ts';
 
 dotenv.config();
 
@@ -32,6 +33,31 @@ async function startServer() {
   app.use('/api', requireSameOriginOnCookieMutations);
   app.use('/api', storeRouter);
   app.use('/api', apiRouter);
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+  app.use(
+    '/api',
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'status' in err &&
+        typeof (err as { status?: unknown }).status === 'number'
+          ? (err as { status: number }).status
+          : 500;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'An unexpected server error occurred.';
+      res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+    }
+  );
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -50,6 +76,7 @@ async function startServer() {
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`StockPilot server listening on http://0.0.0.0:${port}`);
+    logAssistantProviderStartupStatus();
   });
 }
 

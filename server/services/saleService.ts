@@ -162,7 +162,7 @@ export async function getSaleDetail(id: string) {
         businessAddress: 'Main Circular Road, Farid Town',
         city: 'Sahiwal',
         country: 'Pakistan',
-        businessPhone: '+92 300 1234567',
+        businessPhone: '03079800829',
         currency: 'PKR',
         taxRate: '0.00',
         dateFormat: 'DD-MM-YYYY',

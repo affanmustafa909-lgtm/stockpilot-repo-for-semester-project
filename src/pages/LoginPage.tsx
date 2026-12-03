@@ -7,26 +7,23 @@ import {
   Lock,
   Mail,
   ShieldCheck,
-  User,
 } from 'lucide-react';
 import { Logo } from '../components/ui/Logo.tsx';
 import { useAuth } from '../contexts/AuthContext.tsx';
 
-type AuthMode = 'signin' | 'signup';
-
 export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void } = {}) {
   const {
+    adminSetupStatus,
     signInWithGoogle,
     signInWithEmail,
-    signUpWithEmail,
+    setupSingleAdmin,
     signingIn,
     authError,
     clearAuthError,
   } = useAuth();
 
-  const [mode, setMode] = useState<AuthMode>('signin');
   const [imgBroken, setImgBroken] = useState(false);
-
+  const [preferStandardLogin, setPreferStandardLogin] = useState(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -35,49 +32,47 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const switchMode = (nextMode: AuthMode) => {
-    setMode(nextMode);
-    setLocalError(null);
-    clearAuthError();
-    setPassword('');
-    setConfirmPassword('');
-  };
+  const showSetupForm = Boolean(adminSetupStatus?.setupRequired) && !preferStandardLogin;
+  const effectiveEmail =
+    showSetupForm && adminSetupStatus?.emailLockedToEnv && adminSetupStatus?.configuredEmail
+      ? adminSetupStatus.configuredEmail
+      : email;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
     clearAuthError();
 
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setLocalError('Please enter a valid email address.');
+    const trimmedLoginId = effectiveEmail.trim().toLowerCase();
+    if (!trimmedLoginId || trimmedLoginId.length < 3) {
+      setLocalError('Please enter your Admin Login ID.');
       return;
     }
 
-    if (mode === 'signin') {
-      if (!password) {
-        setLocalError('Please enter your password.');
+    if (!password) {
+      setLocalError('Please enter your password.');
+      return;
+    }
+
+    if (showSetupForm) {
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+        setLocalError('Password must be at least 8 characters and include both letters and numbers.');
         return;
       }
-      await signInWithEmail(trimmedEmail, password);
+      if (password !== confirmPassword) {
+        setLocalError('Password and confirmation do not match.');
+        return;
+      }
+      await setupSingleAdmin({
+        fullName: fullName.trim() || 'Store Administrator',
+        loginId: trimmedLoginId,
+        password,
+        confirmPassword,
+      });
       return;
     }
 
-    // Sign Up validation
-    if (fullName.trim().length < 2) {
-      setLocalError('Full name must be at least 2 characters.');
-      return;
-    }
-    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
-      setLocalError('Password must be at least 8 characters and include both letters and numbers.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setLocalError('Password and confirmation do not match.');
-      return;
-    }
-
-    await signUpWithEmail(fullName.trim(), trimmedEmail, password, confirmPassword);
+    await signInWithEmail(trimmedLoginId, password);
   };
 
   const displayedError = localError || authError;
@@ -86,7 +81,7 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
     <div className="min-h-screen bg-slate-50 flex flex-col lg:grid lg:grid-cols-2 lg:items-stretch">
       {/* Left Brand & Authentication Column */}
       <div className="flex flex-col justify-between bg-white px-6 py-8 sm:px-12 lg:px-16 lg:py-10 border-b lg:border-b-0 lg:border-r border-slate-200">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Logo size="lg" />
           <div className="flex items-center gap-3">
             {onOpenStorefront && (
@@ -105,59 +100,33 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
         <div className="my-8 max-w-md w-full mx-auto lg:mx-0">
           <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700">
             <Lock className="h-3.5 w-3.5" />
-            <span>Administrator Portal</span>
+            <span>
+              {showSetupForm
+                ? 'One-Time Single-Admin Setup'
+                : 'Authorized Administrator Portal'}
+            </span>
           </div>
 
           <h1 className="mt-2.5 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl [text-wrap:balance]">
-            {mode === 'signin'
-              ? 'Sign in to manage your store.'
-              : 'Create your StockPilot account.'}
+            {showSetupForm
+              ? 'Set your Admin Login ID & password.'
+              : 'Sign in to manage your store.'}
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            {mode === 'signin'
-              ? 'Access your inventory catalog, suppliers, POS billing, PKR invoices, and real-time reports.'
-              : 'Set up your credentials to manage StockPilot General Store inventory, purchases, and customer billing.'}
+            {showSetupForm
+              ? 'Configure the single authorized Login ID and password for your StockPilot Admin Panel. Once saved, setup locks automatically and only this account can enter.'
+              : 'Restricted access for the single authorized StockPilot administrator. Public registration and customer accounts are not permitted here.'}
           </p>
-
-          {/* Segmented Mode Tabs */}
-          <div className="mt-6 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'signin'}
-              onClick={() => switchMode('signin')}
-              className={`rounded-md py-2 text-xs font-semibold transition-colors ${
-                mode === 'signin'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'signup'}
-              onClick={() => switchMode('signup')}
-              className={`rounded-md py-2 text-xs font-semibold transition-colors ${
-                mode === 'signup'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Sign Up
-            </button>
-          </div>
 
           {displayedError && (
             <div
               role="alert"
-              className="mt-4 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"
+              className="mt-5 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
               <div className="flex-1">
                 <p className="font-semibold">
-                  {mode === 'signin' ? 'Sign In Failed' : 'Sign Up Failed'}
+                  {showSetupForm ? 'Setup Validation Error' : 'Administrator Access Denied'}
                 </p>
                 <p className="mt-0.5 text-xs leading-relaxed text-red-700">{displayedError}</p>
               </div>
@@ -174,54 +143,50 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
             </div>
           )}
 
-          {/* Email & Password Form */}
-          <form onSubmit={handleSubmit} className="mt-5 space-y-3.5" noValidate>
-            {mode === 'signup' && (
+          {/* Admin Login ID & Password Form */}
+          <form onSubmit={handleSubmit} className="mt-6 space-y-3.5" noValidate>
+            {showSetupForm && (
               <div>
-                <label
-                  htmlFor="auth-full-name"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Full Name
+                <label htmlFor="auth-fullname" className="block text-xs font-semibold text-slate-700">
+                  Administrator Name
                 </label>
-                <div className="relative mt-1">
-                  <User className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="auth-full-name"
-                    type="text"
-                    required
-                    autoComplete="name"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="e.g. Affan Mustafa"
-                    className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
+                <input
+                  id="auth-fullname"
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Store Administrator"
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+                />
               </div>
             )}
 
             <div>
               <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700">
-                Email Address
+                Admin Login ID
               </label>
               <div className="relative mt-1">
                 <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   id="auth-email"
-                  type="email"
+                  type="text"
                   required
-                  autoComplete="email"
-                  value={email}
+                  autoComplete="username"
+                  readOnly={
+                    showSetupForm &&
+                    Boolean(adminSetupStatus?.emailLockedToEnv && adminSetupStatus?.configuredEmail)
+                  }
+                  value={effectiveEmail}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+                  placeholder="Enter authorized Admin Login ID"
+                  className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none read-only:bg-slate-50 read-only:text-slate-600"
                 />
               </div>
             </div>
 
             <div>
               <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700">
-                Password
+                {showSetupForm ? 'Create Admin Password (8+ chars with letters & numbers)' : 'Password'}
               </label>
               <div className="relative mt-1">
                 <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -229,14 +194,10 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
                   id="auth-password"
                   type={showPassword ? 'text' : 'password'}
                   required
-                  autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                  autoComplete={showSetupForm ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={
-                    mode === 'signin'
-                      ? 'Enter your password'
-                      : 'Min 8 characters (letters & numbers)'
-                  }
+                  placeholder={showSetupForm ? 'Create strong password' : 'Enter administrator password'}
                   className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pr-10 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
                 />
                 <button
@@ -250,13 +211,13 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
               </div>
             </div>
 
-            {mode === 'signup' && (
+            {showSetupForm && (
               <div>
                 <label
                   htmlFor="auth-confirm-password"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  Confirm Password
+                  Confirm Admin Password
                 </label>
                 <div className="relative mt-1">
                   <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -267,7 +228,7 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
                     autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter your password"
+                    placeholder="Confirm password"
                     className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pr-10 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
                   />
                   <button
@@ -276,11 +237,7 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
                     aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                     className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
                   >
-                    {showConfirmPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
+                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
               </div>
@@ -292,14 +249,32 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
               className="w-full rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {signingIn
-                ? mode === 'signin'
-                  ? 'Signing In...'
-                  : 'Creating Account...'
-                : mode === 'signin'
-                  ? 'Sign In'
-                  : 'Create Account'}
+                ? showSetupForm
+                  ? 'Saving Single Admin...'
+                  : 'Verifying Access...'
+                : showSetupForm
+                  ? 'Save Single Admin & Enter Portal'
+                  : 'Sign In to Admin Portal'}
             </button>
           </form>
+
+          {adminSetupStatus?.setupRequired && (
+            <div className="mt-3 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalError(null);
+                  clearAuthError();
+                  setPreferStandardLogin((prev) => !prev);
+                }}
+                className="text-xs font-semibold text-emerald-700 hover:underline"
+              >
+                {showSetupForm
+                  ? 'Already have an authorized Google account? Sign in instead'
+                  : 'Need to set your single Admin email & password? Open initial setup'}
+              </button>
+            </div>
+          )}
 
           {/* Divider */}
           <div className="my-5 flex items-center gap-3">
@@ -335,51 +310,23 @@ export function LoginPage({ onOpenStorefront }: { onOpenStorefront?: () => void 
                 d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5L1.6 17.1C3.5 21.1 7.4 24 12 24z"
               />
             </svg>
-            <span>
-              {mode === 'signin' ? 'Sign in with Google' : 'Sign up with Google'}
-            </span>
+            <span>Sign in with Authorized Google Account</span>
           </button>
-
-          <p className="mt-4 text-center text-xs text-slate-600">
-            {mode === 'signin' ? (
-              <>
-                New to StockPilot?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('signup')}
-                  className="font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
-                >
-                  Create an account
-                </button>
-              </>
-            ) : (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('signin')}
-                  className="font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
-                >
-                  Sign in here
-                </button>
-              </>
-            )}
-          </p>
 
           <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-              <span>Server-verified sessions with salted scrypt password hashing</span>
+              <span>Single-administrator security policy active · public signup disabled</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-              <span>Google sign-in users can set an email password anytime in Settings</span>
+              <span>Server-verified sessions on every protected Admin Portal route</span>
             </div>
           </div>
         </div>
 
         <p className="text-xs text-slate-400">
-          StockPilot Inventory & Sales Management System · Pakistan Retail Edition
+          StockPilot Inventory &amp; Sales Management System · Pakistan Retail Edition
         </p>
       </div>
 

@@ -1,23 +1,32 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase.ts';
+import { auth, firebasePersistenceReady, googleAuthProvider } from '../lib/firebase.ts';
 import { apiRequest, ApiError, setSessionAccessToken } from '../services/apiClient.ts';
 import type { AdminProfile } from '../types/index.ts';
+
+export interface AdminSetupStatus {
+  setupRequired: boolean;
+  emailLockedToEnv: boolean;
+  configuredEmail: string | null;
+}
 
 interface AuthContextValue {
   firebaseUser: User | null;
   adminProfile: AdminProfile | null;
+  adminSetupStatus: AdminSetupStatus | null;
   loading: boolean;
   signingIn: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
-  signInWithEmail: (email: string, password: string) => Promise<void>;
-  signUpWithEmail: (
-    fullName: string,
-    email: string,
-    password: string,
-    confirmPassword: string
-  ) => Promise<void>;
+  signInWithEmail: (loginId: string, password: string) => Promise<void>;
+  setupSingleAdmin: (data: {
+    fullName?: string;
+    loginId?: string;
+    email?: string;
+    password: string;
+    confirmPassword: string;
+  }) => Promise<void>;
+  updateAdminSession: (token: string, profile: AdminProfile) => void;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   clearAuthError: () => void;
@@ -28,9 +37,24 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
+  const [adminSetupStatus, setAdminSetupStatus] = useState<AdminSetupStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  const loadSetupStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/admin-setup-status', {
+        credentials: 'include',
+      });
+      if (res.ok) {
+        const data = (await res.json()) as AdminSetupStatus;
+        setAdminSetupStatus(data);
+      }
+    } catch {
+      // Non-blocking fallback
+    }
+  }, []);
 
   const verifyAdminSession = useCallback(async (user: User) => {
     try {
@@ -84,6 +108,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    loadSetupStatus();
+  }, [loadSetupStatus]);
+
+  useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setLoading(true);
       if (!user) {
@@ -102,6 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSigningIn(true);
     setAuthError(null);
     try {
+      await firebasePersistenceReady;
       const cred = await signInWithPopup(auth, googleAuthProvider);
       await verifyAdminSession(cred.user);
     } catch (err) {
@@ -117,7 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [verifyAdminSession]);
 
-  const signInWithEmail = useCallback(async (email: string, password: string) => {
+  const signInWithEmail = useCallback(async (loginId: string, password: string) => {
     setSigningIn(true);
     setAuthError(null);
     try {
@@ -125,14 +154,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ loginId, password }),
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok || !payload?.token || !payload?.profile) {
         setAuthError(
           typeof payload?.error === 'string'
             ? payload.error
-            : 'Invalid email or password.'
+            : 'Invalid Admin Login ID or password.'
         );
         return;
       }
@@ -147,38 +176,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const signUpWithEmail = useCallback(
-    async (fullName: string, email: string, password: string, confirmPassword: string) => {
+  const setupSingleAdmin = useCallback(
+    async (data: {
+      fullName?: string;
+      loginId?: string;
+      email?: string;
+      password: string;
+      confirmPassword: string;
+    }) => {
       setSigningIn(true);
       setAuthError(null);
       try {
-        const res = await fetch('/api/auth/signup', {
+        const res = await fetch('/api/auth/setup-admin', {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fullName, email, password, confirmPassword }),
+          body: JSON.stringify(data),
         });
         const payload = await res.json().catch(() => ({}));
         if (!res.ok || !payload?.token || !payload?.profile) {
           setAuthError(
             typeof payload?.error === 'string'
               ? payload.error
-              : 'Could not create account. Please check your details.'
+              : 'Unable to save administrator credentials.'
           );
+          await loadSetupStatus();
           return;
         }
         setFirebaseUser(null);
         setSessionAccessToken(payload.token as string);
         setAdminProfile(payload.profile as AdminProfile);
+        setAdminSetupStatus({
+          setupRequired: false,
+          emailLockedToEnv: false,
+          configuredEmail: payload.profile.email,
+        });
         setAuthError(null);
       } catch {
-        setAuthError('Network error. Unable to reach authentication server.');
+        setAuthError('Network error. Unable to save administrator credentials.');
       } finally {
         setSigningIn(false);
       }
     },
-    []
+    [loadSetupStatus]
   );
+
+  const updateAdminSession = useCallback((token: string, profile: AdminProfile) => {
+    setFirebaseUser(null);
+    setSessionAccessToken(token);
+    setAdminProfile(profile);
+    setAuthError(null);
+  }, []);
 
   const logout = useCallback(async () => {
     try {
@@ -218,12 +266,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         firebaseUser,
         adminProfile,
+        adminSetupStatus,
         loading,
         signingIn,
         authError,
         signInWithGoogle,
         signInWithEmail,
-        signUpWithEmail,
+        setupSingleAdmin,
+        updateAdminSession,
         logout,
         refreshProfile,
         clearAuthError,

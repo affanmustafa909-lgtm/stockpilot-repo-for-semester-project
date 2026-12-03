@@ -39,7 +39,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-2.5 sm:p-4 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -50,7 +50,7 @@ export function Modal({
       <div
         className={`w-full ${maxWidthClass[maxWidth]} max-h-[90vh] flex flex-col rounded-xl border border-slate-200 bg-white shadow-xl`}
       >
-        <div className="no-print flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
+        <div className="no-print flex items-start justify-between gap-4 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="min-w-0">
             <h2 id="modal-title" className="text-lg font-semibold text-slate-900">
               {title}
@@ -66,7 +66,7 @@ export function Modal({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="overflow-y-auto px-6 py-5">{children}</div>
+        <div className="overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">{children}</div>
       </div>
     </div>
   );

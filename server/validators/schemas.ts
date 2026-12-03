@@ -205,10 +205,75 @@ export const adminInviteSchema = z.object({
   role: z.enum(['admin', 'super_admin']).default('admin'),
 });
 
-export const loginSchema = z.object({
-  email: z.string().trim().email('Please provide a valid email address.').toLowerCase().max(150),
-  password: z.string().min(1, 'Password is required.').max(128),
-});
+export const adminCredentialsUpdateSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required.').max(128),
+    loginId: z
+      .string()
+      .trim()
+      .min(3, 'Admin Login ID must be at least 3 characters.')
+      .max(64, 'Admin Login ID cannot exceed 64 characters.')
+      .regex(
+        /^[A-Za-z0-9._@-]+$/,
+        'Admin Login ID may only contain letters, numbers, dots, underscores, @, and hyphens.'
+      )
+      .transform((v) => v.toLowerCase()),
+    newPassword: z.string().max(128).optional().default(''),
+    confirmPassword: z.string().optional().default(''),
+  })
+  .superRefine((data, ctx) => {
+    if (data.newPassword) {
+      if (data.newPassword.length < 8) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['newPassword'],
+          message: 'New password must be at least 8 characters long.',
+        });
+      }
+      if (!/[A-Za-z]/.test(data.newPassword) || !/[0-9]/.test(data.newPassword)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['newPassword'],
+          message: 'New password must include at least one letter and one number.',
+        });
+      }
+      if (data.newPassword !== data.confirmPassword) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['confirmPassword'],
+          message: 'New password and confirmation do not match.',
+        });
+      }
+      if (data.newPassword === data.currentPassword) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['newPassword'],
+          message: 'New password must be different from your current password.',
+        });
+      }
+    } else if (data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['newPassword'],
+        message: 'Please enter a new password.',
+      });
+    }
+  });
+
+export const loginSchema = z
+  .object({
+    loginId: z.string().trim().max(150).optional(),
+    email: z.string().trim().max(150).optional(),
+    password: z.string().min(1, 'Password is required.').max(128),
+  })
+  .transform((data) => ({
+    loginId: (data.loginId || data.email || '').trim().toLowerCase(),
+    password: data.password,
+  }))
+  .refine((data) => data.loginId.length >= 3, {
+    message: 'Please enter a valid Admin Login ID.',
+    path: ['loginId'],
+  });
 
 export const signupSchema = z
   .object({
@@ -221,6 +286,43 @@ export const signupSchema = z
       .regex(/[A-Za-z]/, 'Password must include at least one letter.')
       .regex(/[0-9]/, 'Password must include at least one number.'),
     confirmPassword: z.string(),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'Password and confirmation do not match.',
+    path: ['confirmPassword'],
+  });
+
+export const adminSetupSchema = z
+  .object({
+    fullName: z
+      .string()
+      .trim()
+      .min(2, 'Administrator name must be at least 2 characters.')
+      .max(120)
+      .optional()
+      .default('Store Administrator'),
+    loginId: z
+      .string()
+      .trim()
+      .min(3, 'Admin Login ID must be at least 3 characters.')
+      .max(64)
+      .regex(
+        /^[A-Za-z0-9._@-]+$/,
+        'Admin Login ID may only contain letters, numbers, dots, underscores, @, and hyphens.'
+      )
+      .optional(),
+    email: z.string().trim().email('Please provide a valid email address.').toLowerCase().max(150).optional(),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters long.')
+      .max(128, 'Password cannot exceed 128 characters.')
+      .regex(/[A-Za-z]/, 'Password must include at least one letter.')
+      .regex(/[0-9]/, 'Password must include at least one number.'),
+    confirmPassword: z.string(),
+  })
+  .refine((data) => Boolean(data.loginId || data.email), {
+    message: 'Please enter an Admin Login ID.',
+    path: ['loginId'],
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: 'Password and confirmation do not match.',
@@ -352,7 +454,16 @@ export const checkoutOrderSchema = z.object({
     ),
   postalCode: pakistaniPostalField,
   deliveryInstructions: z.string().trim().max(300).optional().default(''),
-  paymentMethod: z.enum(['COD', 'JazzCash', 'Easypaisa', 'Bank Transfer']).default('COD'),
+  paymentMethod: z.enum(['COD', 'Bank Transfer']).default('COD'),
+  paymentDetails: z
+    .object({
+      mode: z.literal('manual').optional().default('manual'),
+      receiptId: z.string().uuid('Invalid payment receipt ID.').optional(),
+      bankName: z.string().trim().max(80).optional().default(''),
+      accountTitle: z.string().trim().max(100).optional().default(''),
+      referenceNumber: z.string().trim().max(80).optional().default(''),
+    })
+    .optional(),
   couponCode: z.string().trim().max(40).optional().default(''),
   idempotencyKey: z.string().trim().min(8).max(120).optional(),
   items: z
@@ -382,7 +493,7 @@ export const onlineOrderStatusUpdateSchema = z.object({
     'Rejected',
     'Returned',
   ]),
-  paymentStatus: z.enum(['unpaid', 'paid', 'refunded']).optional(),
+  paymentStatus: z.enum(['unpaid', 'PENDING_VERIFICATION', 'paid', 'rejected', 'refunded']).optional(),
   paymentProviderReference: z.string().trim().max(120).optional(),
   courierName: z.string().trim().max(100).optional(),
   trackingNumber: z.string().trim().max(100).optional(),
@@ -391,6 +502,12 @@ export const onlineOrderStatusUpdateSchema = z.object({
   returnApproved: z.boolean().optional(),
   returnReceived: z.boolean().optional(),
   statusNote: z.string().trim().max(300).optional(),
+});
+
+export const adminPaymentVerifySchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  rejectionReason: z.string().trim().max(400).optional().default(''),
+  referenceNote: z.string().trim().max(120).optional().default(''),
 });
 
 export const cancelOrderRequestSchema = z.object({
@@ -455,4 +572,38 @@ export const newsletterSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address.').toLowerCase().max(150),
 });
 
+export const assistantChatSchema = z.object({
+  message: z.string().trim().min(1, 'Please enter a message for the shopping assistant.').max(1000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        text: z.string().trim().min(1).max(2000),
+      })
+    )
+    .max(12)
+    .optional()
+    .default([]),
+});
 
+export const assistantBudgetPlanSchema = z.object({
+  budgetPkr: z.coerce.number().positive('Budget must be greater than Rs. 0.').max(1000000),
+  focusQuery: z.string().trim().max(200).optional().default(''),
+  categories: z.array(z.string().trim().max(80)).max(8).optional().default([]),
+  maxItems: z.coerce.number().int().min(1).max(20).optional().default(10),
+});
+
+export const assistantCartConfirmSchema = z.object({
+  confirmed: z.literal(true, {
+    message: 'Explicit customer confirmation is required before adding items to cart.',
+  }),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().uuid('Invalid product ID.'),
+        quantity: z.coerce.number().int().min(1, 'Quantity must be at least 1.').max(100),
+      })
+    )
+    .min(1, 'Select at least one item to add to cart.')
+    .max(30),
+});

@@ -399,7 +399,7 @@ export function ProductsPage() {
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-1 flex-wrap items-center gap-3">
-          <div className="relative min-w-[240px] flex-1 max-w-sm">
+          <div className="relative w-full min-w-0 sm:min-w-[240px] sm:flex-1 sm:max-w-sm">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -420,7 +420,7 @@ export function ProductsPage() {
               setPage(1);
             }}
             aria-label="Filter by category"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           >
             <option value="all">All Categories</option>
             {categories.map((cat) => (
@@ -437,7 +437,7 @@ export function ProductsPage() {
               setPage(1);
             }}
             aria-label="Filter by stock status"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           >
             <option value="all">All Stock Statuses</option>
             <option value="in_stock">In Stock</option>
@@ -452,7 +452,7 @@ export function ProductsPage() {
               setPage(1);
             }}
             aria-label="Filter by online store visibility"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           >
             <option value="all">All Storefront Visibility</option>
             <option value="online">Published Online</option>

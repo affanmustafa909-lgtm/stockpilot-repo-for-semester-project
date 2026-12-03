@@ -5,7 +5,9 @@ import {
   type AuthRequest,
 } from '../middleware/auth.ts';
 import {
-  adminInviteSchema,
+  adminCredentialsUpdateSchema,
+  adminPaymentVerifySchema,
+  adminSetupSchema,
   categoryInputSchema,
   couponSchema,
   deliveryZoneSchema,
@@ -19,11 +21,14 @@ import {
   saleUpdateSchema,
   settingsUpdateSchema,
   shippingSettingsSchema,
-  signupSchema,
   stockAdjustmentSchema,
   supplierInputSchema,
   uuidSchema,
 } from '../validators/schemas.ts';
+import {
+  getAuthorizedReceiptFile,
+  reviewOrderPaymentReceipt,
+} from '../services/paymentReceiptService.ts';
 import { getErrorMessage, getErrorStatus } from '../utils/errors.ts';
 import {
   checkAuthRateLimit,
@@ -31,8 +36,9 @@ import {
   setSessionCookie,
 } from '../utils/session.ts';
 import {
+  claimSingleAdminCredentials,
+  getAdminSetupStatus,
   loginWithEmailPassword,
-  signupWithEmailPassword,
 } from '../services/authService.ts';
 import { getDashboardSummary } from '../services/dashboardService.ts';
 import {
@@ -85,10 +91,8 @@ import {
 } from '../services/inventoryService.ts';
 import { getReportsData, type ReportPeriod } from '../services/reportsService.ts';
 import {
-  addAuthorizedAdmin,
-  deleteAuthorizedAdmin,
   getSettingsData,
-  toggleAdminStatus,
+  updateAdminCredentials,
   updateAdminPassword,
   updateSettingsProfile,
 } from '../services/settingsService.ts';
@@ -135,7 +139,7 @@ apiRouter.post('/auth/login', async (req, res) => {
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid credentials.' });
     }
-    const result = await loginWithEmailPassword(parsed.data.email, parsed.data.password);
+    const result = await loginWithEmailPassword(parsed.data.loginId, parsed.data.password);
     setSessionCookie(req, res, result.token);
     return res.json(result);
   } catch (error) {
@@ -143,27 +147,41 @@ apiRouter.post('/auth/login', async (req, res) => {
   }
 });
 
-apiRouter.post('/auth/signup', async (req, res) => {
+apiRouter.get('/auth/admin-setup-status', async (_req, res) => {
+  try {
+    const status = await getAdminSetupStatus();
+    return res.json(status);
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+  }
+});
+
+apiRouter.post('/auth/setup-admin', async (req, res) => {
   try {
     if (!checkAuthRateLimit(req)) {
       return res
         .status(429)
-        .json({ error: 'Too many sign-up attempts. Please wait a few minutes and try again.' });
+        .json({ error: 'Too many setup attempts. Please wait a few minutes and try again.' });
     }
-    const parsed = signupSchema.safeParse(req.body);
+    const parsed = adminSetupSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid sign-up details.' });
+      return res
+        .status(400)
+        .json({ error: parsed.error.issues[0]?.message || 'Invalid administrator details.' });
     }
-    const result = await signupWithEmailPassword({
-      fullName: parsed.data.fullName,
-      email: parsed.data.email,
-      password: parsed.data.password,
-    });
+    const result = await claimSingleAdminCredentials(parsed.data);
     setSessionCookie(req, res, result.token);
     return res.status(201).json(result);
   } catch (error) {
     return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
   }
+});
+
+apiRouter.post('/auth/signup', (_req, res) => {
+  return res.status(403).json({
+    error:
+      'Administrator registration is disabled. Access is restricted to the single authorized administrator.',
+  });
 });
 
 apiRouter.get('/auth/session', async (req, res) => {
@@ -193,6 +211,26 @@ apiRouter.post('/auth/logout', (req, res) => {
 
 // All business endpoints require verified Firebase Auth or signed StockPilot session token
 apiRouter.use(requireAuth);
+
+// Block access to Admin Dashboard/business APIs until temporary password is changed
+apiRouter.use((req: AuthRequest, res, next) => {
+  if (req.adminProfile?.mustChangePassword) {
+    const allowedPaths = new Set([
+      '/auth/me',
+      '/auth/logout',
+      '/settings',
+      '/settings/admin-credentials',
+      '/settings/password',
+    ]);
+    if (!allowedPaths.has(req.path)) {
+      return res.status(403).json({
+        error: 'Temporary password change required before accessing the Admin Dashboard.',
+        code: 'MUST_CHANGE_PASSWORD',
+      });
+    }
+  }
+  return next();
+});
 
 // Auth session & initial seed bootstrap
 apiRouter.get('/auth/me', async (req: AuthRequest, res) => {
@@ -761,59 +799,59 @@ apiRouter.put('/settings/profile', async (req: AuthRequest, res) => {
   }
 });
 
+apiRouter.put('/settings/admin-credentials', async (req: AuthRequest, res) => {
+  const parsed = adminCredentialsUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res
+      .status(400)
+      .json({ error: parsed.error.issues[0]?.message || 'Invalid administrator credential details.' });
+  }
+  try {
+    const result = await updateAdminCredentials(
+      req.adminProfile!.id,
+      parsed.data,
+      { recentAuthAtSeconds: req.authIssuedAt || req.user?.auth_time }
+    );
+    setSessionCookie(req, res, result.token);
+    return res.json(result);
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+  }
+});
+
 apiRouter.put('/settings/password', async (req: AuthRequest, res) => {
   const parsed = passwordUpdateSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password details.' });
   }
   try {
-    const updated = await updateAdminPassword(req.adminProfile!.id, {
+    const result = await updateAdminPassword(req.adminProfile!.id, {
       currentPassword: parsed.data.currentPassword || '',
       newPassword: parsed.data.newPassword,
     });
-    return res.json(updated);
-  } catch (error) {
-    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
-  }
-});
-
-apiRouter.post('/settings/admins', async (req: AuthRequest, res) => {
-  const parsed = adminInviteSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid admin details.' });
-  }
-  try {
-    const created = await addAuthorizedAdmin(parsed.data);
-    return res.status(201).json(created);
-  } catch (error) {
-    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
-  }
-});
-
-apiRouter.patch('/settings/admins/:id/toggle', async (req: AuthRequest, res) => {
-  const idCheck = uuidSchema.safeParse(req.params.id);
-  if (!idCheck.success) {
-    return res.status(400).json({ error: 'Invalid administrator ID.' });
-  }
-  try {
-    const updated = await toggleAdminStatus(idCheck.data, req.adminProfile!.id);
-    return res.json(updated);
-  } catch (error) {
-    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
-  }
-});
-
-apiRouter.delete('/settings/admins/:id', async (req: AuthRequest, res) => {
-  const idCheck = uuidSchema.safeParse(req.params.id);
-  if (!idCheck.success) {
-    return res.status(400).json({ error: 'Invalid administrator ID.' });
-  }
-  try {
-    const result = await deleteAuthorizedAdmin(idCheck.data, req.adminProfile!.id);
+    setSessionCookie(req, res, result.token);
     return res.json(result);
   } catch (error) {
     return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
   }
+});
+
+apiRouter.post('/settings/admins', (_req: AuthRequest, res) => {
+  return res.status(403).json({
+    error: 'Single-administrator policy is active. Additional administrator accounts cannot be created.',
+  });
+});
+
+apiRouter.patch('/settings/admins/:id/toggle', (_req: AuthRequest, res) => {
+  return res.status(403).json({
+    error: 'Single-administrator policy is active. Administrator access status cannot be modified.',
+  });
+});
+
+apiRouter.delete('/settings/admins/:id', (_req: AuthRequest, res) => {
+  return res.status(403).json({
+    error: 'Single-administrator policy is active. The authorized administrator account cannot be removed.',
+  });
 });
 
 // --- Admin Online Storefront, Orders, Customers, Delivery, Shipping & Coupons ---
@@ -871,6 +909,49 @@ apiRouter.patch('/admin/online-orders/:id/status', async (req: AuthRequest, res)
       req.adminProfile!.id
     );
     return res.json(updated);
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+  }
+});
+
+apiRouter.post('/admin/online-orders/:id/payment-verify', async (req: AuthRequest, res) => {
+  const idCheck = uuidSchema.safeParse(req.params.id);
+  if (!idCheck.success) {
+    return res.status(400).json({ error: 'Invalid order ID.' });
+  }
+  const parsed = adminPaymentVerifySchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Invalid payment verification payload.',
+    });
+  }
+  try {
+    const result = await reviewOrderPaymentReceipt(
+      idCheck.data,
+      parsed.data,
+      req.adminProfile!.id
+    );
+    return res.json(result);
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+  }
+});
+
+apiRouter.get('/admin/payment-receipts/:id/file', async (req: AuthRequest, res) => {
+  const idCheck = uuidSchema.safeParse(req.params.id);
+  if (!idCheck.success) {
+    return res.status(400).json({ error: 'Invalid receipt ID.' });
+  }
+  try {
+    const file = await getAuthorizedReceiptFile({
+      receiptId: idCheck.data,
+      isAdmin: true,
+    });
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${file.originalFilename}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(file.buffer);
   } catch (error) {
     return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
   }

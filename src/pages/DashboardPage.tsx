@@ -313,7 +313,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                 <YAxis
                   type="category"
                   dataKey="name"
-                  width={100}
+                  width={82}
                   tick={{ fontSize: 11, fill: '#334155' }}
                   axisLine={false}
                   tickLine={false}

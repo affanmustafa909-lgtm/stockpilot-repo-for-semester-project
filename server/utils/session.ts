@@ -7,7 +7,8 @@ const TOKEN_PREFIX = 'sp1.';
 const CUSTOMER_COOKIE_NAME = 'sp_customer_session';
 const CUSTOMER_TOKEN_PREFIX = 'spc1.';
 
-const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days for Admin
+const CUSTOMER_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days for persistent Customer login
 
 // Ephemeral fallback avoids predictable static secrets if SESSION_SECRET is unset
 const SESSION_SECRET = process.env.SESSION_SECRET || randomBytes(32).toString('hex');
@@ -16,6 +17,7 @@ interface SessionPayload {
   sub: string;
   email: string;
   role: 'admin' | 'customer';
+  tv?: number;
   iat: number;
   exp: number;
 }
@@ -32,15 +34,18 @@ function signTokenWithPrefix(
   prefix: string,
   role: 'admin' | 'customer',
   id: string,
-  email: string
+  email: string,
+  ttlSeconds = SESSION_TTL_SECONDS,
+  tokenVersion?: number
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = {
     sub: id,
     email: email.toLowerCase(),
     role,
+    ...(typeof tokenVersion === 'number' ? { tv: tokenVersion } : {}),
     iat: now,
-    exp: now + SESSION_TTL_SECONDS,
+    exp: now + ttlSeconds,
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const signature = createHmac('sha256', SESSION_SECRET)
@@ -53,7 +58,7 @@ function verifyTokenWithPrefix(
   token: string,
   prefix: string,
   expectedRole: 'admin' | 'customer'
-): { sub: string; email: string } | null {
+): { sub: string; email: string; tv: number; iat: number } | null {
   if (!token.startsWith(prefix)) return null;
   const rest = token.slice(prefix.length);
   const dotIdx = rest.indexOf('.');
@@ -91,22 +96,35 @@ function verifyTokenWithPrefix(
     if (typeof parsed.exp !== 'number' || parsed.exp <= now) {
       return null;
     }
-    return { sub: parsed.sub, email: parsed.email };
+    return {
+      sub: parsed.sub,
+      email: parsed.email,
+      tv: typeof parsed.tv === 'number' ? parsed.tv : 1,
+      iat: typeof parsed.iat === 'number' ? parsed.iat : 0,
+    };
   } catch {
     return null;
   }
 }
 
-export function signSessionToken(adminId: string, email: string): string {
-  return signTokenWithPrefix(TOKEN_PREFIX, 'admin', adminId, email);
+export function signSessionToken(adminId: string, email: string, tokenVersion = 1): string {
+  return signTokenWithPrefix(TOKEN_PREFIX, 'admin', adminId, email, SESSION_TTL_SECONDS, tokenVersion);
 }
 
-export function verifySessionToken(token: string): { sub: string; email: string } | null {
+export function verifySessionToken(
+  token: string
+): { sub: string; email: string; tv: number; iat: number } | null {
   return verifyTokenWithPrefix(token, TOKEN_PREFIX, 'admin');
 }
 
 export function signCustomerSessionToken(customerId: string, email: string): string {
-  return signTokenWithPrefix(CUSTOMER_TOKEN_PREFIX, 'customer', customerId, email);
+  return signTokenWithPrefix(
+    CUSTOMER_TOKEN_PREFIX,
+    'customer',
+    customerId,
+    email,
+    CUSTOMER_SESSION_TTL_SECONDS
+  );
 }
 
 export function verifyCustomerSessionToken(token: string): { sub: string; email: string } | null {
@@ -176,7 +194,10 @@ export function clearSessionCookie(req: Request, res: Response): void {
 }
 
 export function setCustomerSessionCookie(req: Request, res: Response, token: string): void {
-  res.append('Set-Cookie', buildCookieString(req, CUSTOMER_COOKIE_NAME, token, SESSION_TTL_SECONDS));
+  res.append(
+    'Set-Cookie',
+    buildCookieString(req, CUSTOMER_COOKIE_NAME, token, CUSTOMER_SESSION_TTL_SECONDS)
+  );
 }
 
 export function clearCustomerSessionCookie(req: Request, res: Response): void {

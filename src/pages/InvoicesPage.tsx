@@ -90,7 +90,7 @@ export function InvoicesPage() {
     setDownloadingId(saleId);
     try {
       const detail = await apiRequest<SaleDetail>(`/api/sales/${saleId}`);
-      downloadInvoicePdf(detail, currency, dateFormat);
+      await downloadInvoicePdf(detail, currency, dateFormat);
       showToast(`Downloaded ${detail.invoiceNumber}.pdf`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to download PDF.', 'error');
@@ -159,7 +159,7 @@ export function InvoicesPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[240px] flex-1 max-w-sm">
+        <div className="relative w-full min-w-0 sm:min-w-[240px] sm:flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
@@ -180,7 +180,7 @@ export function InvoicesPage() {
             setPage(1);
           }}
           aria-label="Filter by payment method"
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+          className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
         >
           <option value="all">All Payment Methods</option>
           <option value="Cash">Cash</option>
@@ -196,7 +196,7 @@ export function InvoicesPage() {
             setPage(1);
           }}
           aria-label="From date"
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+          className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
         />
         <input
           type="date"
@@ -206,7 +206,7 @@ export function InvoicesPage() {
             setPage(1);
           }}
           aria-label="To date"
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+          className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
         />
       </div>
 

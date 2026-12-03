@@ -17,6 +17,7 @@ export const adminProfiles = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     uid: text('uid').unique(),
+    loginId: text('login_id').notNull().default('stockpilot-admin'),
     email: text('email').notNull().unique(),
     fullName: text('full_name').notNull(),
     role: text('role').notNull().default('admin'),
@@ -34,11 +35,16 @@ export const adminProfiles = pgTable(
     profilePicture: text('profile_picture'),
     passwordHash: text('password_hash'),
     passwordUpdatedAt: timestamp('password_updated_at', { withTimezone: true }),
+    mustChangePassword: boolean('must_change_password').notNull().default(false),
+    tokenVersion: integer('token_version').notNull().default(1),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('idx_admin_profiles_email').on(table.email)]
+  (table) => [
+    index('idx_admin_profiles_email').on(table.email),
+    index('idx_admin_profiles_login_id').on(table.loginId),
+  ]
 );
 
 // 2. categories
@@ -402,9 +408,9 @@ export const onlineOrders = pgTable(
     courierName: text('courier_name').notNull().default('StockPilot Rider'),
     trackingNumber: text('tracking_number').notNull().default(''),
     shippingStatus: text('shipping_status').notNull().default('Not Dispatched'),
-    paymentMethod: text('payment_method').notNull().default('COD'), // 'COD' | 'JazzCash' | 'Easypaisa' | 'Bank Transfer'
-    paymentStatus: text('payment_status').notNull().default('unpaid'), // 'unpaid' | 'paid' | 'refunded'
-    paymentProvider: text('payment_provider').notNull().default('cod'), // 'cod' | 'bank_transfer' | 'jazzcash' | 'easypaisa'
+    paymentMethod: text('payment_method').notNull().default('COD'), // 'COD' | 'JazzCash' | 'Easypaisa' | 'Bank Transfer' | 'Card'
+    paymentStatus: text('payment_status').notNull().default('unpaid'), // 'unpaid' | 'PENDING_VERIFICATION' | 'paid' | 'rejected' | 'refunded'
+    paymentProvider: text('payment_provider').notNull().default('cod'), // 'cod' | 'bank_transfer' | 'jazzcash' | 'easypaisa' | 'card'
     paymentProviderReference: text('payment_provider_reference').notNull().default(''),
     paymentVerifiedAt: timestamp('payment_verified_at', { withTimezone: true }),
     orderStatus: text('order_status').notNull().default('Pending'), // 'Pending' | 'Confirmed' | 'Processing' | 'Shipped' | 'Out for Delivery' | 'Delivered' | 'Cancelled' | 'Rejected' | 'Returned'
@@ -517,6 +523,36 @@ export const newsletterSubscribers = pgTable('newsletter_subscribers', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+// 20. payment_receipts
+export const paymentReceipts = pgTable(
+  'payment_receipts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderId: uuid('order_id').references(() => onlineOrders.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customerProfiles.id, { onDelete: 'cascade' }),
+    paymentMethod: text('payment_method').notNull().default('Bank Transfer'),
+    fileReference: text('file_reference').notNull().unique(),
+    originalFilename: text('original_filename').notNull(),
+    mimeType: text('mime_type').notNull(),
+    fileSize: integer('file_size').notNull(),
+    senderBank: text('sender_bank').notNull().default(''),
+    transactionReference: text('transaction_reference').notNull().default(''),
+    verificationStatus: text('verification_status').notNull().default('PENDING_VERIFICATION'), // 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED'
+    rejectionReason: text('rejection_reason').notNull().default(''),
+    reviewedBy: uuid('reviewed_by').references(() => adminProfiles.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    uploadedAt: timestamp('uploaded_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_payment_receipts_order_id').on(table.orderId),
+    index('idx_payment_receipts_customer_id').on(table.customerId),
+    index('idx_payment_receipts_status').on(table.verificationStatus),
+  ]
+);
+
 // Relations
 export const categoriesRelations = relations(categories, ({ many }) => ({
   products: many(products),
@@ -596,6 +632,7 @@ export const customerProfilesRelations = relations(customerProfiles, ({ many }) 
   cartItems: many(customerCartItems),
   onlineOrders: many(onlineOrders),
   reviews: many(productReviews),
+  paymentReceipts: many(paymentReceipts),
 }));
 
 export const customerAddressesRelations = relations(customerAddresses, ({ one }) => ({
@@ -623,6 +660,7 @@ export const onlineOrdersRelations = relations(onlineOrders, ({ one, many }) => 
   }),
   items: many(onlineOrderItems),
   statusHistory: many(onlineOrderStatusHistory),
+  paymentReceipts: many(paymentReceipts),
 }));
 
 export const onlineOrderStatusHistoryRelations = relations(onlineOrderStatusHistory, ({ one }) => ({
@@ -653,3 +691,19 @@ export const productReviewsRelations = relations(productReviews, ({ one }) => ({
     references: [customerProfiles.id],
   }),
 }));
+
+export const paymentReceiptsRelations = relations(paymentReceipts, ({ one }) => ({
+  order: one(onlineOrders, {
+    fields: [paymentReceipts.orderId],
+    references: [onlineOrders.id],
+  }),
+  customer: one(customerProfiles, {
+    fields: [paymentReceipts.customerId],
+    references: [customerProfiles.id],
+  }),
+  reviewer: one(adminProfiles, {
+    fields: [paymentReceipts.reviewedBy],
+    references: [adminProfiles.id],
+  }),
+}));
+

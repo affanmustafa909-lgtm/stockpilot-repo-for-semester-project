@@ -7,6 +7,7 @@ import {
   onlineOrderItems,
   onlineOrders,
   onlineOrderStatusHistory,
+  paymentReceipts,
   products,
   stockMovements,
 } from '../../src/db/schema.ts';
@@ -15,9 +16,13 @@ import { AppError } from '../utils/errors.ts';
 import { computeCouponDiscount } from './couponService.ts';
 import { calculateDeliveryForCity, getShippingSettings } from './deliveryService.ts';
 import {
+  type CheckoutPaymentDetailsInput,
+  executeCheckoutPayment,
   getGatewayAdapter,
   mapPaymentMethodToProvider,
+  type OnlinePaymentMethod,
 } from './paymentGatewayService.ts';
+import { toReceiptDto } from './paymentReceiptService.ts';
 
 export type OnlineOrderStatus =
   | 'Pending'
@@ -63,7 +68,8 @@ export async function placeOnlineOrder(
     deliveryAddress: string;
     postalCode: string;
     deliveryInstructions: string;
-    paymentMethod: 'COD' | 'JazzCash' | 'Easypaisa' | 'Bank Transfer';
+    paymentMethod: OnlinePaymentMethod;
+    paymentDetails?: CheckoutPaymentDetailsInput;
     couponCode?: string;
     idempotencyKey?: string;
     items: Array<{ productId: string; quantity: number }>;
@@ -94,6 +100,45 @@ export async function placeOnlineOrder(
         if (existingOrder.length > 0) {
           return existingOrder[0];
         }
+      }
+
+      // If Bank Transfer, lock and validate customer's pre-uploaded pending receipt first
+      let lockedReceipt: typeof paymentReceipts.$inferSelect | null = null;
+      if (payload.paymentMethod === 'Bank Transfer') {
+        const receiptId = payload.paymentDetails?.receiptId?.trim();
+        if (!receiptId) {
+          throw new AppError(
+            'Payment receipt upload is required before confirming a Bank Transfer order.',
+            400
+          );
+        }
+
+        const receiptRows = await tx
+          .select()
+          .from(paymentReceipts)
+          .where(eq(paymentReceipts.id, receiptId))
+          .for('update');
+
+        if (receiptRows.length === 0) {
+          throw new AppError(
+            'Uploaded payment receipt was not found. Please upload your transfer receipt again.',
+            400
+          );
+        }
+        const receipt = receiptRows[0];
+        if (receipt.customerId !== customerId) {
+          throw new AppError('You are not authorized to attach this payment receipt.', 403);
+        }
+        if (receipt.orderId !== null) {
+          throw new AppError(
+            'This payment receipt is already linked to an existing order. Please upload a fresh receipt for a new order.',
+            409
+          );
+        }
+        if (receipt.verificationStatus !== 'PENDING_VERIFICATION') {
+          throw new AppError('Payment receipt is no longer eligible for a new order.', 400);
+        }
+        lockedReceipt = receipt;
       }
 
       // Aggregate requested quantities per productId and sort deterministically to prevent deadlocks
@@ -193,26 +238,14 @@ export async function placeOnlineOrder(
         orderNumber = generateOrderNumber();
       }
 
-      const gatewayAdapter = getGatewayAdapter(paymentProvider);
-      if (
-        (payload.paymentMethod === 'JazzCash' || payload.paymentMethod === 'Easypaisa') &&
-        (!gatewayAdapter || !gatewayAdapter.isConfigured())
-      ) {
-        throw new AppError(
-          `${payload.paymentMethod} is currently disabled until live merchant credentials are configured. Please choose Cash on Delivery or Bank Transfer.`,
-          400
-        );
-      }
-
-      const intent = gatewayAdapter
-        ? gatewayAdapter.createPaymentIntent({
-            orderId: 'pending',
-            orderNumber,
-            amountPkr: totalAmount,
-            customerPhone: payload.customerPhone.trim(),
-            customerEmail: payload.customerEmail.trim().toLowerCase(),
-          })
-        : null;
+      const paymentExecution = executeCheckoutPayment({
+        method: payload.paymentMethod,
+        orderNumber,
+        amountPkr: totalAmount,
+        customerPhone: payload.customerPhone.trim(),
+        customerEmail: payload.customerEmail.trim().toLowerCase(),
+        details: payload.paymentDetails,
+      });
 
       const [order] = await tx
         .insert(onlineOrders)
@@ -231,9 +264,10 @@ export async function placeOnlineOrder(
           trackingNumber: '',
           shippingStatus: 'Not Dispatched',
           paymentMethod: payload.paymentMethod,
-          paymentStatus: 'unpaid',
+          paymentStatus: paymentExecution.paymentStatus,
           paymentProvider,
-          paymentProviderReference: intent?.gatewayReference || '',
+          paymentProviderReference: paymentExecution.providerReference,
+          paymentVerifiedAt: paymentExecution.verifiedAt,
           orderStatus: 'Pending',
           subtotal: subtotal.toFixed(2),
           deliveryCharge: deliveryInfo.deliveryCharge.toFixed(2),
@@ -244,6 +278,22 @@ export async function placeOnlineOrder(
           stockReserved: true,
         })
         .returning();
+
+      if (lockedReceipt) {
+        const cleanSenderBank =
+          payload.paymentDetails?.bankName?.trim() || lockedReceipt.senderBank;
+        const cleanTxnRef =
+          payload.paymentDetails?.referenceNumber?.trim() || lockedReceipt.transactionReference;
+        await tx
+          .update(paymentReceipts)
+          .set({
+            orderId: order.id,
+            senderBank: cleanSenderBank,
+            transactionReference: cleanTxnRef,
+            updatedAt: new Date(),
+          })
+          .where(eq(paymentReceipts.id, lockedReceipt.id));
+      }
 
       for (const productId of sortedProductIds) {
         const qty = qtyByProduct.get(productId)!;
@@ -290,12 +340,10 @@ export async function placeOnlineOrder(
         previousStatus: null,
         newStatus: 'Pending',
         previousPaymentStatus: null,
-        newPaymentStatus: 'unpaid',
-        changedByType: 'customer',
-        changedById: customerId,
-        note: intent
-          ? `Order placed (${payload.paymentMethod}). ${intent.statusMessage}`
-          : `Order placed via ${payload.paymentMethod}; stock reserved.`,
+        newPaymentStatus: paymentExecution.paymentStatus,
+        changedByType: paymentExecution.changedByType,
+        changedById: paymentExecution.changedByType === 'customer' ? customerId : null,
+        note: paymentExecution.historyNote,
       });
 
       // Clear customer persistent cart after order succeeds
@@ -410,7 +458,7 @@ export async function getCustomerOrderDetail(customerId: string, orderId: string
     throw new AppError('Order not found.', 404);
   }
 
-  const [items, history, businessRows] = await Promise.all([
+  const [items, history, receiptRows, businessRows] = await Promise.all([
     db
       .select({
         id: onlineOrderItems.id,
@@ -440,6 +488,11 @@ export async function getCustomerOrderDetail(customerId: string, orderId: string
       .where(eq(onlineOrderStatusHistory.orderId, orderId))
       .orderBy(asc(onlineOrderStatusHistory.createdAt)),
     db
+      .select()
+      .from(paymentReceipts)
+      .where(eq(paymentReceipts.orderId, orderId))
+      .orderBy(desc(paymentReceipts.uploadedAt)),
+    db
       .select({
         businessName: adminProfiles.businessName,
         businessAddress: adminProfiles.businessAddress,
@@ -456,12 +509,13 @@ export async function getCustomerOrderDetail(customerId: string, orderId: string
     ...rows[0],
     items,
     history,
+    paymentReceipts: receiptRows.map((r) => toReceiptDto(r, 'customer')),
     business: businessRows[0] || {
       businessName: 'StockPilot General Store',
       businessAddress: 'Main Circular Road, Farid Town',
       city: 'Sahiwal',
       country: 'Pakistan',
-      businessPhone: '+92 300 1234567',
+      businessPhone: '03079800829',
       currency: 'PKR',
     },
   };
@@ -548,10 +602,13 @@ export async function cancelCustomerOrder(customerId: string, orderId: string, r
         }
       }
 
+      const nextCancelPaymentStatus = order.paymentStatus === 'paid' ? 'refunded' : order.paymentStatus;
+
       const [updated] = await tx
         .update(onlineOrders)
         .set({
           orderStatus: 'Cancelled',
+          paymentStatus: nextCancelPaymentStatus,
           shippingStatus: 'Cancelled',
           stockReserved: false,
           cancellationRequested: false,
@@ -567,10 +624,13 @@ export async function cancelCustomerOrder(customerId: string, orderId: string, r
         previousStatus: order.orderStatus,
         newStatus: 'Cancelled',
         previousPaymentStatus: order.paymentStatus,
-        newPaymentStatus: order.paymentStatus,
+        newPaymentStatus: nextCancelPaymentStatus,
         changedByType: 'customer',
         changedById: customerId,
-        note: `Cancelled by customer: ${cleanReason}`,
+        note:
+          nextCancelPaymentStatus === 'refunded'
+            ? `Cancelled by customer (payment refunded): ${cleanReason}`
+            : `Cancelled by customer: ${cleanReason}`,
       });
 
       return updated;
@@ -686,8 +746,11 @@ export async function listAdminOnlineOrders(params: {
       .offset(offset),
     db
       .select({
-        unpaidCount: sql<number>`cast(count(case when ${onlineOrders.paymentStatus} = 'unpaid' and ${onlineOrders.orderStatus} not in ('Cancelled', 'Rejected', 'Returned') then 1 end) as int)`,
-        unpaidAmount: sql<string>`coalesce(sum(case when ${onlineOrders.paymentStatus} = 'unpaid' and ${onlineOrders.orderStatus} not in ('Cancelled', 'Rejected', 'Returned') then ${onlineOrders.totalAmount} else 0 end), 0)::text`,
+        unpaidCount: sql<number>`cast(count(case when ${onlineOrders.paymentStatus} in ('unpaid', 'PENDING_VERIFICATION', 'rejected') and ${onlineOrders.orderStatus} not in ('Cancelled', 'Rejected', 'Returned') then 1 end) as int)`,
+        unpaidAmount: sql<string>`coalesce(sum(case when ${onlineOrders.paymentStatus} in ('unpaid', 'PENDING_VERIFICATION', 'rejected') and ${onlineOrders.orderStatus} not in ('Cancelled', 'Rejected', 'Returned') then ${onlineOrders.totalAmount} else 0 end), 0)::text`,
+        pendingVerificationCount: sql<number>`cast(count(case when ${onlineOrders.paymentStatus} = 'PENDING_VERIFICATION' and ${onlineOrders.orderStatus} not in ('Cancelled', 'Rejected', 'Returned') then 1 end) as int)`,
+        pendingVerificationAmount: sql<string>`coalesce(sum(case when ${onlineOrders.paymentStatus} = 'PENDING_VERIFICATION' and ${onlineOrders.orderStatus} not in ('Cancelled', 'Rejected', 'Returned') then ${onlineOrders.totalAmount} else 0 end), 0)::text`,
+        rejectedCount: sql<number>`cast(count(case when ${onlineOrders.paymentStatus} = 'rejected' then 1 end) as int)`,
         paidCount: sql<number>`cast(count(case when ${onlineOrders.paymentStatus} = 'paid' then 1 end) as int)`,
         paidAmount: sql<string>`coalesce(sum(case when ${onlineOrders.paymentStatus} = 'paid' then ${onlineOrders.totalAmount} else 0 end), 0)::text`,
         refundedCount: sql<number>`cast(count(case when ${onlineOrders.paymentStatus} = 'refunded' then 1 end) as int)`,
@@ -704,6 +767,9 @@ export async function listAdminOnlineOrders(params: {
     paymentSummary: {
       unpaidCount: Number(paymentSummary?.unpaidCount || 0),
       unpaidAmount: Number(paymentSummary?.unpaidAmount || 0),
+      pendingVerificationCount: Number(paymentSummary?.pendingVerificationCount || 0),
+      pendingVerificationAmount: Number(paymentSummary?.pendingVerificationAmount || 0),
+      rejectedCount: Number(paymentSummary?.rejectedCount || 0),
       paidCount: Number(paymentSummary?.paidCount || 0),
       paidAmount: Number(paymentSummary?.paidAmount || 0),
       refundedCount: Number(paymentSummary?.refundedCount || 0),
@@ -722,13 +788,18 @@ export async function getAdminOnlineOrderDetail(orderId: string) {
     throw new AppError('Online order not found.', 404);
   }
 
-  const [items, history, businessRows] = await Promise.all([
+  const [items, history, receiptRows, businessRows] = await Promise.all([
     db.select().from(onlineOrderItems).where(eq(onlineOrderItems.orderId, orderId)),
     db
       .select()
       .from(onlineOrderStatusHistory)
       .where(eq(onlineOrderStatusHistory.orderId, orderId))
       .orderBy(asc(onlineOrderStatusHistory.createdAt)),
+    db
+      .select()
+      .from(paymentReceipts)
+      .where(eq(paymentReceipts.orderId, orderId))
+      .orderBy(desc(paymentReceipts.uploadedAt)),
     db
       .select({
         businessName: adminProfiles.businessName,
@@ -747,12 +818,13 @@ export async function getAdminOnlineOrderDetail(orderId: string) {
     ...rows[0],
     items,
     history,
+    paymentReceipts: receiptRows.map((r) => toReceiptDto(r, 'admin')),
     business: businessRows[0] || {
       businessName: 'StockPilot General Store',
       businessAddress: 'Main Circular Road, Farid Town',
       city: 'Sahiwal',
       country: 'Pakistan',
-      businessPhone: '+92 300 1234567',
+      businessPhone: '03079800829',
       currency: 'PKR',
       email: '',
     },
@@ -763,7 +835,7 @@ export async function updateAdminOnlineOrderStatus(
   orderId: string,
   data: {
     orderStatus: OnlineOrderStatus;
-    paymentStatus?: 'unpaid' | 'paid' | 'refunded';
+    paymentStatus?: 'unpaid' | 'PENDING_VERIFICATION' | 'paid' | 'rejected' | 'refunded';
     paymentProviderReference?: string;
     courierName?: string;
     trackingNumber?: string;
@@ -818,16 +890,40 @@ export async function updateAdminOnlineOrderStatus(
         }
       }
 
-      // 3. Validate payment transitions (protect unpaid/paid separation)
-      const nextPaymentStatus = data.paymentStatus ?? (order.paymentStatus as 'unpaid' | 'paid' | 'refunded');
+      // 3. Validate payment transitions (protect unpaid/pending/paid/rejected separation)
+      const nextPaymentStatus =
+        data.paymentStatus ??
+        (order.paymentStatus === 'paid' && (nextStatus === 'Cancelled' || nextStatus === 'Rejected')
+          ? 'refunded'
+          : (order.paymentStatus as
+              | 'unpaid'
+              | 'PENDING_VERIFICATION'
+              | 'paid'
+              | 'rejected'
+              | 'refunded'));
       if (nextPaymentStatus === 'paid' && (nextStatus === 'Cancelled' || nextStatus === 'Rejected')) {
         throw new AppError(
-          'Cancelled or rejected orders cannot be marked as paid.',
+          'Cancelled or rejected orders cannot remain Paid — select Refunded.',
           400
         );
       }
-      if (nextPaymentStatus === 'refunded' && order.paymentStatus === 'unpaid') {
-        throw new AppError('Unpaid orders cannot be marked as refunded.', 400);
+      if (
+        nextPaymentStatus === 'refunded' &&
+        (order.paymentStatus === 'unpaid' ||
+          order.paymentStatus === 'PENDING_VERIFICATION' ||
+          order.paymentStatus === 'rejected')
+      ) {
+        throw new AppError('Only verified paid orders can be marked as refunded.', 400);
+      }
+      if (
+        order.paymentMethod === 'Bank Transfer' &&
+        nextPaymentStatus !== order.paymentStatus &&
+        (nextPaymentStatus === 'paid' || nextPaymentStatus === 'rejected')
+      ) {
+        throw new AppError(
+          'Use the Bank Transfer Receipt Verification panel to approve or reject Bank Transfer payments.',
+          400
+        );
       }
       if (
         order.paymentMethod === 'COD' &&

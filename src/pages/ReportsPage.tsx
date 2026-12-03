@@ -68,7 +68,7 @@ export function ReportsPage() {
       {/* Controls & Period Tabs */}
       <div className="no-print flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+          <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
             {(['daily', 'weekly', 'monthly', 'yearly'] as const).map((p) => (
               <button
                 key={p}
@@ -90,14 +90,14 @@ export function ReportsPage() {
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
             aria-label="Report start date"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           />
           <input
             type="date"
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
             aria-label="Report end date"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+            className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
           />
           {(fromDate || toDate) && (
             <button

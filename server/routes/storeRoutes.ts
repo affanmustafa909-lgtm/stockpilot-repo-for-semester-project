@@ -1,11 +1,18 @@
-import { Router } from 'express';
+import { type NextFunction, type Request, type Response, Router } from 'express';
+import multer from 'multer';
 import { ensureStorefrontSeed } from '../../database/seed/storefrontSeed.ts';
 import {
   type CustomerAuthRequest,
+  optionalCustomerAuth,
   requireCustomerAuth,
   resolveCustomerCookieSession,
   resolveCustomerFromToken,
 } from '../middleware/customerAuth.ts';
+import {
+  buildBudgetGroceryPlan,
+  confirmAssistantCartItems,
+  runAssistantChat,
+} from '../services/assistantService.ts';
 import { validateCouponCode } from '../services/couponService.ts';
 import {
   createCustomerAddress,
@@ -28,7 +35,16 @@ import {
   placeOnlineOrder,
   processPaymentGatewayWebhook,
 } from '../services/onlineOrderService.ts';
-import { getPaymentGatewayOptions } from '../services/paymentGatewayService.ts';
+import {
+  BANK_TRANSFER_DETAILS,
+  getPaymentGatewayOptions,
+} from '../services/paymentGatewayService.ts';
+import {
+  getAuthorizedReceiptFile,
+  MAX_RECEIPT_SIZE_BYTES,
+  uploadCorrectedOrderReceipt,
+  uploadPreCheckoutReceipt,
+} from '../services/paymentReceiptService.ts';
 import {
   addProductReview,
   getStorefrontHome,
@@ -47,6 +63,9 @@ import {
   signCustomerSessionToken,
 } from '../utils/session.ts';
 import {
+  assistantBudgetPlanSchema,
+  assistantCartConfirmSchema,
+  assistantChatSchema,
   cancelOrderRequestSchema,
   cartSyncSchema,
   checkoutOrderSchema,
@@ -63,6 +82,27 @@ import {
 } from '../validators/schemas.ts';
 
 export const storeRouter = Router();
+
+const receiptMulter = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_RECEIPT_SIZE_BYTES,
+    files: 1,
+  },
+});
+
+function uploadReceiptMiddleware(req: Request, res: Response, next: NextFunction) {
+  receiptMulter.single('receipt')(req, res, (err: unknown) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: 'Receipt file size must be 5 MB or smaller.' });
+      }
+      return res.status(400).json({ error: err.message || 'Invalid receipt file upload.' });
+    }
+    return res.status(400).json({ error: 'Could not process uploaded receipt file.' });
+  });
+}
 
 // --- Public Storefront Endpoints ---
 storeRouter.get('/store/home', async (_req, res) => {
@@ -165,6 +205,7 @@ storeRouter.get('/store/payment-methods', async (_req, res) => {
     const settings = await getShippingSettings();
     return res.json({
       methods: getPaymentGatewayOptions(settings.codEnabled),
+      bankDetails: BANK_TRANSFER_DETAILS,
     });
   } catch (error) {
     return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
@@ -215,6 +256,61 @@ storeRouter.post('/store/newsletter', async (req, res) => {
   try {
     const result = await subscribeNewsletter(parsed.data.email);
     return res.status(201).json(result);
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+  }
+});
+
+// --- AI Shopping Assistant Endpoints ---
+storeRouter.post('/store/assistant/chat', optionalCustomerAuth, async (req: CustomerAuthRequest, res) => {
+  if (!checkActionRateLimit(req, 'assistant_chat', 30, 15 * 60 * 1000)) {
+    return res.status(429).json({
+      error: 'Too many assistant messages in a short time. Please wait a few minutes and try again.',
+    });
+  }
+  const parsed = assistantChatSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid assistant message.' });
+  }
+  try {
+    const result = await runAssistantChat({
+      message: parsed.data.message,
+      history: parsed.data.history,
+      authenticatedCustomerId: req.customer?.id || null,
+    });
+    return res.json(result);
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+  }
+});
+
+storeRouter.post('/store/assistant/budget-plan', async (req, res) => {
+  if (!checkActionRateLimit(req, 'assistant_budget', 40, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many budget calculations. Please wait a moment.' });
+  }
+  const parsed = assistantBudgetPlanSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid budget parameters.' });
+  }
+  try {
+    const plan = await buildBudgetGroceryPlan(parsed.data);
+    return res.json(plan);
+  } catch (error) {
+    return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+  }
+});
+
+storeRouter.post('/store/assistant/cart-confirm', optionalCustomerAuth, async (req: CustomerAuthRequest, res) => {
+  if (!checkActionRateLimit(req, 'assistant_cart', 40, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many cart confirmation requests. Please wait a moment.' });
+  }
+  const parsed = assistantCartConfirmSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Confirmation required.' });
+  }
+  try {
+    const verified = await confirmAssistantCartItems(parsed.data.items);
+    return res.json(verified);
   } catch (error) {
     return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
   }
@@ -505,3 +601,86 @@ storeRouter.post('/customer/orders/:id/cancel', requireCustomerAuth, async (req:
     return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
   }
 });
+
+// --- Customer Bank Transfer Receipt Upload & Authorized Retrieval ---
+storeRouter.post(
+  '/customer/payment-receipts/upload',
+  requireCustomerAuth,
+  uploadReceiptMiddleware,
+  async (req: CustomerAuthRequest, res) => {
+    if (!checkActionRateLimit(req, 'receipt_upload', 25, 15 * 60 * 1000)) {
+      return res.status(429).json({ error: 'Too many receipt upload attempts. Please wait a moment.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Please select a payment receipt image or PDF to upload.' });
+    }
+    try {
+      const senderBank = typeof req.body?.senderBank === 'string' ? req.body.senderBank : '';
+      const transactionReference =
+        typeof req.body?.transactionReference === 'string' ? req.body.transactionReference : '';
+      const receipt = await uploadPreCheckoutReceipt(req.customer!.id, req.file, {
+        senderBank,
+        transactionReference,
+      });
+      return res.status(201).json({ receipt });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+    }
+  }
+);
+
+storeRouter.post(
+  '/customer/orders/:id/receipt',
+  requireCustomerAuth,
+  uploadReceiptMiddleware,
+  async (req: CustomerAuthRequest, res) => {
+    if (!checkActionRateLimit(req, 'receipt_reupload', 20, 15 * 60 * 1000)) {
+      return res.status(429).json({ error: 'Too many receipt upload attempts. Please wait a moment.' });
+    }
+    const idCheck = uuidSchema.safeParse(req.params.id);
+    if (!idCheck.success) {
+      return res.status(400).json({ error: 'Invalid order ID.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Please select a corrected payment receipt file to upload.' });
+    }
+    try {
+      const senderBank = typeof req.body?.senderBank === 'string' ? req.body.senderBank : '';
+      const transactionReference =
+        typeof req.body?.transactionReference === 'string' ? req.body.transactionReference : '';
+      const receipt = await uploadCorrectedOrderReceipt(req.customer!.id, idCheck.data, req.file, {
+        senderBank,
+        transactionReference,
+      });
+      return res.status(201).json({ receipt });
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+    }
+  }
+);
+
+storeRouter.get(
+  '/customer/payment-receipts/:id/file',
+  requireCustomerAuth,
+  async (req: CustomerAuthRequest, res) => {
+    const idCheck = uuidSchema.safeParse(req.params.id);
+    if (!idCheck.success) {
+      return res.status(400).json({ error: 'Invalid receipt ID.' });
+    }
+    try {
+      const file = await getAuthorizedReceiptFile({
+        receiptId: idCheck.data,
+        customerId: req.customer!.id,
+        isAdmin: false,
+      });
+      res.setHeader('Content-Type', file.mimeType);
+      res.setHeader('Content-Disposition', `inline; filename="${file.originalFilename}"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(file.buffer);
+    } catch (error) {
+      return res.status(getErrorStatus(error)).json({ error: getErrorMessage(error) });
+    }
+  }
+);
+

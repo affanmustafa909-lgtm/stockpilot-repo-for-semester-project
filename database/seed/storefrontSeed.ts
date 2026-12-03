@@ -11,8 +11,12 @@ import {
 import { ensureInitialSeed } from './seedData.ts';
 
 let storefrontSeedPromise: Promise<void> | null = null;
+let storefrontSeedDone = false;
 
 export async function ensureStorefrontSeed(): Promise<void> {
+  if (storefrontSeedDone) {
+    return;
+  }
   if (storefrontSeedPromise) {
     return storefrontSeedPromise;
   }
@@ -33,6 +37,7 @@ async function runStorefrontSeed(): Promise<void> {
     .from(shippingSettings);
 
   if (Number(settingsCount) > 0) {
+    storefrontSeedDone = true;
     return;
   }
 

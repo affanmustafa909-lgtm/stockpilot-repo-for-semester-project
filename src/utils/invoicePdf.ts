@@ -1,12 +1,12 @@
-import { jsPDF } from 'jspdf';
 import type { OnlineOrderDetail, SaleDetail } from '../types/index.ts';
 import { formatCurrency, formatDateTime } from './formatters.ts';
 
-export function downloadInvoicePdf(
+export async function downloadInvoicePdf(
   invoice: SaleDetail,
   currency = 'PKR',
   dateFormat = 'DD-MM-YYYY'
 ) {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 48;
@@ -191,7 +191,8 @@ export function downloadInvoicePdf(
   doc.save(`${invoice.invoiceNumber}.pdf`);
 }
 
-export function downloadOnlineOrderPdf(order: OnlineOrderDetail, currency = 'PKR') {
+export async function downloadOnlineOrderPdf(order: OnlineOrderDetail, currency = 'PKR') {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 48;
@@ -230,7 +231,7 @@ export function downloadOnlineOrderPdf(order: OnlineOrderDetail, currency = 'PKR
   y += 14;
   doc.text(order.business.businessPhone || '', margin, y);
   doc.text(
-    `Payment: ${order.paymentMethod} (${order.paymentStatus.toUpperCase()})`,
+    `Payment: ${order.paymentMethod} (${order.paymentStatus.replace(/_/g, ' ').toUpperCase()})`,
     pageWidth - margin,
     y,
     { align: 'right' }

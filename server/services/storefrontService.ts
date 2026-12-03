@@ -33,6 +33,24 @@ const publicProductFilter = and(
   eq(products.showOnOnlineStore, true)
 );
 
+const storefrontProductSelect = {
+  id: products.id,
+  name: products.name,
+  sku: products.sku,
+  categoryId: products.categoryId,
+  categoryName: categories.name,
+  description: products.description,
+  imageUrl: products.imageUrl,
+  sellingPrice: products.sellingPrice,
+  compareAtPrice: products.compareAtPrice,
+  quantity: products.quantity,
+  minStockLevel: products.minStockLevel,
+  isFeatured: products.isFeatured,
+  ratingCount: sql<number>`cast(coalesce((select count(*) from ${productReviews} pr where pr.product_id = "products"."id"), 0) as int)`,
+  averageRating: sql<number>`cast(coalesce((select round(avg(pr.rating)::numeric, 1) from ${productReviews} pr where pr.product_id = "products"."id"), 0) as float)`,
+  createdAt: products.createdAt,
+};
+
 export async function getStorefrontHome() {
   try {
     await ensureStorefrontSeed();
@@ -47,7 +65,6 @@ export async function getStorefrontHome() {
             country: adminProfiles.country,
             businessPhone: adminProfiles.businessPhone,
             currency: adminProfiles.currency,
-            email: adminProfiles.email,
           })
           .from(adminProfiles)
           .limit(1),
@@ -55,63 +72,21 @@ export async function getStorefrontHome() {
         listDeliveryZones(true),
         listStorefrontCategories(),
         db
-          .select({
-            id: products.id,
-            name: products.name,
-            sku: products.sku,
-            categoryId: products.categoryId,
-            categoryName: categories.name,
-            description: products.description,
-            imageUrl: products.imageUrl,
-            sellingPrice: products.sellingPrice,
-            compareAtPrice: products.compareAtPrice,
-            quantity: products.quantity,
-            minStockLevel: products.minStockLevel,
-            isFeatured: products.isFeatured,
-            createdAt: products.createdAt,
-          })
+          .select(storefrontProductSelect)
           .from(products)
           .innerJoin(categories, eq(products.categoryId, categories.id))
           .where(and(publicProductFilter, eq(products.isFeatured, true)))
           .orderBy(desc(products.updatedAt))
           .limit(8),
         db
-          .select({
-            id: products.id,
-            name: products.name,
-            sku: products.sku,
-            categoryId: products.categoryId,
-            categoryName: categories.name,
-            description: products.description,
-            imageUrl: products.imageUrl,
-            sellingPrice: products.sellingPrice,
-            compareAtPrice: products.compareAtPrice,
-            quantity: products.quantity,
-            minStockLevel: products.minStockLevel,
-            isFeatured: products.isFeatured,
-            createdAt: products.createdAt,
-          })
+          .select(storefrontProductSelect)
           .from(products)
           .innerJoin(categories, eq(products.categoryId, categories.id))
           .where(publicProductFilter)
           .orderBy(desc(products.createdAt))
           .limit(8),
         db
-          .select({
-            id: products.id,
-            name: products.name,
-            sku: products.sku,
-            categoryId: products.categoryId,
-            categoryName: categories.name,
-            description: products.description,
-            imageUrl: products.imageUrl,
-            sellingPrice: products.sellingPrice,
-            compareAtPrice: products.compareAtPrice,
-            quantity: products.quantity,
-            minStockLevel: products.minStockLevel,
-            isFeatured: products.isFeatured,
-            createdAt: products.createdAt,
-          })
+          .select(storefrontProductSelect)
           .from(products)
           .innerJoin(categories, eq(products.categoryId, categories.id))
           .where(
@@ -160,21 +135,7 @@ export async function getStorefrontHome() {
     const bestSellersRaw =
       bestSellerIds.length > 0
         ? await db
-            .select({
-              id: products.id,
-              name: products.name,
-              sku: products.sku,
-              categoryId: products.categoryId,
-              categoryName: categories.name,
-              description: products.description,
-              imageUrl: products.imageUrl,
-              sellingPrice: products.sellingPrice,
-              compareAtPrice: products.compareAtPrice,
-              quantity: products.quantity,
-              minStockLevel: products.minStockLevel,
-              isFeatured: products.isFeatured,
-              createdAt: products.createdAt,
-            })
+            .select(storefrontProductSelect)
             .from(products)
             .innerJoin(categories, eq(products.categoryId, categories.id))
             .where(and(publicProductFilter, inArray(products.id, bestSellerIds)))
@@ -191,9 +152,8 @@ export async function getStorefrontHome() {
         businessAddress: 'Main Circular Road, Farid Town',
         city: 'Sahiwal',
         country: 'Pakistan',
-        businessPhone: '+92 300 1234567',
+        businessPhone: '03079800829',
         currency: 'PKR',
-        email: '',
       },
       shipping,
       deliveryZones: zones,
@@ -299,21 +259,7 @@ export async function listStorefrontProducts(params: StorefrontProductQuery) {
             : desc(products.createdAt);
 
     const items = await db
-      .select({
-        id: products.id,
-        name: products.name,
-        sku: products.sku,
-        categoryId: products.categoryId,
-        categoryName: categories.name,
-        description: products.description,
-        imageUrl: products.imageUrl,
-        sellingPrice: products.sellingPrice,
-        compareAtPrice: products.compareAtPrice,
-        quantity: products.quantity,
-        minStockLevel: products.minStockLevel,
-        isFeatured: products.isFeatured,
-        createdAt: products.createdAt,
-      })
+      .select(storefrontProductSelect)
       .from(products)
       .innerJoin(categories, eq(products.categoryId, categories.id))
       .where(whereClause)

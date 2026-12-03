@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { count, eq, ilike } from 'drizzle-orm';
+import { asc, count, eq, ilike } from 'drizzle-orm';
 import { adminAuth } from '../../src/lib/firebase-admin.ts';
 import { db } from '../../src/db/index.ts';
 import { adminProfiles } from '../../src/db/schema.ts';
@@ -15,6 +15,7 @@ import {
 export interface SafeAdminProfile {
   id: string;
   uid: string | null;
+  loginId: string;
   email: string;
   fullName: string;
   role: string;
@@ -30,6 +31,7 @@ export interface SafeAdminProfile {
   profilePicture: string | null;
   hasPasswordSet: boolean;
   passwordUpdatedAt: Date | null;
+  mustChangePassword: boolean;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -38,12 +40,14 @@ export interface SafeAdminProfile {
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
   adminProfile?: SafeAdminProfile;
+  authIssuedAt?: number;
 }
 
 export function sanitizeAdminProfile(row: typeof adminProfiles.$inferSelect): SafeAdminProfile {
   return {
     id: row.id,
     uid: row.uid,
+    loginId: row.loginId,
     email: row.email,
     fullName: row.fullName,
     role: row.role,
@@ -59,20 +63,71 @@ export function sanitizeAdminProfile(row: typeof adminProfiles.$inferSelect): Sa
     profilePicture: row.profilePicture ?? null,
     hasPasswordSet: Boolean(row.passwordHash),
     passwordUpdatedAt: row.passwordUpdatedAt ?? null,
+    mustChangePassword: Boolean(row.mustChangePassword),
     isActive: row.isActive,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
 }
 
-function getEnvAllowlist(): Set<string> {
-  const raw = process.env.ADMIN_EMAILS || '';
-  return new Set(
-    raw
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
+export function getConfiguredAdminEmail(): string | null {
+  const direct = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  if (direct) return direct;
+  const firstFromList = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .find(Boolean);
+  return firstFromList || null;
+}
+
+export async function getAuthorizedSingleAdminRow(): Promise<typeof adminProfiles.$inferSelect | null> {
+  const configuredEmail = getConfiguredAdminEmail();
+  if (configuredEmail) {
+    const matched = await db
+      .select()
+      .from(adminProfiles)
+      .where(ilike(adminProfiles.email, configuredEmail))
+      .limit(1);
+    return matched[0] || null;
+  }
+
+  const superAdmins = await db
+    .select()
+    .from(adminProfiles)
+    .where(eq(adminProfiles.role, 'super_admin'))
+    .orderBy(asc(adminProfiles.createdAt))
+    .limit(1);
+
+  if (superAdmins.length > 0) {
+    return superAdmins[0];
+  }
+
+  const earliest = await db
+    .select()
+    .from(adminProfiles)
+    .orderBy(asc(adminProfiles.createdAt))
+    .limit(1);
+
+  return earliest[0] || null;
+}
+
+export async function isAuthorizedSingleAdminEmail(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+
+  const configuredEmail = getConfiguredAdminEmail();
+  if (configuredEmail) {
+    return normalized === configuredEmail;
+  }
+
+  const primary = await getAuthorizedSingleAdminRow();
+  if (primary) {
+    return primary.email.trim().toLowerCase() === normalized;
+  }
+
+  // Only allow initial bootstrap if zero admin rows exist and no ADMIN_EMAIL env override is configured
+  const [{ total }] = await db.select({ total: count() }).from(adminProfiles);
+  return Number(total) === 0;
 }
 
 async function resolveAdminProfile(decoded: DecodedIdToken): Promise<SafeAdminProfile | null> {
@@ -81,33 +136,29 @@ async function resolveAdminProfile(decoded: DecodedIdToken): Promise<SafeAdminPr
     return null;
   }
 
+  // Strict single-admin check by verified email before any lookup or bootstrap
+  const allowed = await isAuthorizedSingleAdminEmail(email);
+  if (!allowed) {
+    return null;
+  }
+
   const displayName =
     (typeof decoded.name === 'string' && decoded.name.trim()) ||
     email.split('@')[0] ||
     'Administrator';
 
-  // 1. Match by Firebase UID first (preserves session even if admin updates their profile email)
-  let matched = await db
+  const matched = await db
     .select()
     .from(adminProfiles)
-    .where(eq(adminProfiles.uid, decoded.uid))
+    .where(ilike(adminProfiles.email, email))
     .limit(1);
-
-  // 2. Fallback to email lookup for pre-authorized invites waiting for first sign-in
-  if (matched.length === 0) {
-    matched = await db
-      .select()
-      .from(adminProfiles)
-      .where(ilike(adminProfiles.email, email))
-      .limit(1);
-  }
 
   if (matched.length > 0) {
     const profile = matched[0];
     if (!profile.isActive) {
       return null;
     }
-    if (!profile.uid) {
+    if (!profile.uid || profile.uid !== decoded.uid) {
       const updated = await db
         .update(adminProfiles)
         .set({
@@ -122,25 +173,26 @@ async function resolveAdminProfile(decoded: DecodedIdToken): Promise<SafeAdminPr
     return sanitizeAdminProfile(profile);
   }
 
-  // 3. Bootstrap first admin or allowlisted email
+  // Bootstrap ONLY the single authorized admin record if it doesn't exist yet
+  const configuredEmail = getConfiguredAdminEmail();
   const [{ total }] = await db.select({ total: count() }).from(adminProfiles);
-  const envAllowlist = getEnvAllowlist();
 
-  if (Number(total) === 0 || envAllowlist.has(email)) {
-    const role = Number(total) === 0 ? 'super_admin' : 'admin';
+  if ((configuredEmail && email === configuredEmail) || Number(total) === 0) {
     const inserted = await db
       .insert(adminProfiles)
       .values({
         uid: decoded.uid,
         email,
         fullName: displayName,
-        role,
+        role: 'super_admin',
         profilePicture: null,
+        isActive: true,
       })
       .onConflictDoUpdate({
         target: adminProfiles.email,
         set: {
           uid: decoded.uid,
+          role: 'super_admin',
           updatedAt: new Date(),
         },
       })
@@ -152,7 +204,9 @@ async function resolveAdminProfile(decoded: DecodedIdToken): Promise<SafeAdminPr
   return null;
 }
 
-async function resolveAdminFromSessionToken(token: string): Promise<SafeAdminProfile | null> {
+async function resolveAdminFromSessionToken(
+  token: string
+): Promise<{ profile: SafeAdminProfile; tokenVersion: number; iat: number } | null> {
   const payload = verifySessionToken(token);
   if (!payload) return null;
 
@@ -165,7 +219,22 @@ async function resolveAdminFromSessionToken(token: string): Promise<SafeAdminPro
   if (rows.length === 0 || !rows[0].isActive) {
     return null;
   }
-  return sanitizeAdminProfile(rows[0]);
+
+  const row = rows[0];
+  if (payload.tv !== row.tokenVersion) {
+    return null;
+  }
+
+  const primary = await getAuthorizedSingleAdminRow();
+  if (!primary || primary.id !== row.id) {
+    return null;
+  }
+
+  return {
+    profile: sanitizeAdminProfile(row),
+    tokenVersion: row.tokenVersion,
+    iat: payload.iat,
+  };
 }
 
 export async function resolveCookieSession(
@@ -174,11 +243,15 @@ export async function resolveCookieSession(
   const cookieToken = getSessionCookieFromRequest(req);
   if (!cookieToken) return null;
 
-  const profile = await resolveAdminFromSessionToken(cookieToken);
-  if (!profile) return null;
+  const resolved = await resolveAdminFromSessionToken(cookieToken);
+  if (!resolved) return null;
 
-  const freshToken = signSessionToken(profile.id, profile.email);
-  return { token: freshToken, profile };
+  const freshToken = signSessionToken(
+    resolved.profile.id,
+    resolved.profile.email,
+    resolved.tokenVersion
+  );
+  return { token: freshToken, profile: resolved.profile };
 }
 
 export const requireAuth = async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -200,11 +273,12 @@ export const requireAuth = async (req: AuthRequest, res: Response, next: NextFun
 
   if (isStockPilotSessionToken(token)) {
     try {
-      const adminProfile = await resolveAdminFromSessionToken(token);
-      if (!adminProfile) {
+      const resolved = await resolveAdminFromSessionToken(token);
+      if (!resolved) {
         return res.status(401).json({ error: 'Unauthorized: Invalid or expired session token' });
       }
-      req.adminProfile = adminProfile;
+      req.adminProfile = resolved.profile;
+      req.authIssuedAt = resolved.iat;
       return next();
     } catch (error) {
       console.error('Failed to verify session token in database:', error);

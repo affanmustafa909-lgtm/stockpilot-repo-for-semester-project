@@ -1,9 +1,10 @@
-import { asc, count, eq, ilike } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { db } from '../../src/db/index.ts';
 import { adminProfiles } from '../../src/db/schema.ts';
 import { sanitizeAdminProfile } from '../middleware/auth.ts';
 import { AppError } from '../utils/errors.ts';
 import { hashPassword, verifyPassword } from '../utils/password.ts';
+import { signSessionToken } from '../utils/session.ts';
 
 export async function getSettingsData(currentAdminId: string) {
   try {
@@ -17,30 +18,21 @@ export async function getSettingsData(currentAdminId: string) {
       throw new AppError('Administrator profile not found.', 404);
     }
 
-    const admins = await db
-      .select({
-        id: adminProfiles.id,
-        email: adminProfiles.email,
-        fullName: adminProfiles.fullName,
-        role: adminProfiles.role,
-        isActive: adminProfiles.isActive,
-        createdAt: adminProfiles.createdAt,
-        hasSignedIn: adminProfiles.uid,
-      })
-      .from(adminProfiles)
-      .orderBy(asc(adminProfiles.createdAt));
-
+    const profile = sanitizeAdminProfile(profileRows[0]);
     return {
-      profile: sanitizeAdminProfile(profileRows[0]),
-      admins: admins.map((a) => ({
-        id: a.id,
-        email: a.email,
-        fullName: a.fullName,
-        role: a.role,
-        isActive: a.isActive,
-        createdAt: a.createdAt,
-        hasSignedIn: Boolean(a.hasSignedIn),
-      })),
+      profile,
+      admins: [
+        {
+          id: profile.id,
+          loginId: profile.loginId,
+          email: profile.email,
+          fullName: profile.fullName,
+          role: profile.role,
+          isActive: profile.isActive,
+          createdAt: profile.createdAt,
+          hasSignedIn: Boolean(profile.uid),
+        },
+      ],
     };
   } catch (error) {
     if (error instanceof AppError) throw error;
@@ -77,19 +69,17 @@ export async function updateSettingsProfile(
     }
 
     const normalizedEmail = data.email.trim().toLowerCase();
-    const duplicateEmail = await db
-      .select({ id: adminProfiles.id })
-      .from(adminProfiles)
-      .where(ilike(adminProfiles.email, normalizedEmail))
-      .limit(1);
-
-    if (duplicateEmail.length > 0 && duplicateEmail[0].id !== adminId) {
-      throw new AppError('Another administrator already uses this email address.', 409);
+    const currentEmail = existing[0].email.trim().toLowerCase();
+    if (normalizedEmail !== currentEmail) {
+      throw new AppError(
+        'Administrator email is locked by the single-administrator security policy.',
+        403
+      );
     }
 
     const updateValues: Partial<typeof adminProfiles.$inferInsert> = {
       fullName: data.fullName,
-      email: normalizedEmail,
+      email: currentEmail,
       businessName: data.businessName,
       businessAddress: data.businessAddress,
       city: data.city,
@@ -121,6 +111,103 @@ export async function updateSettingsProfile(
   }
 }
 
+export async function updateAdminCredentials(
+  adminId: string,
+  data: {
+    currentPassword: string;
+    loginId: string;
+    newPassword?: string;
+    confirmPassword?: string;
+  },
+  authContext?: { recentAuthAtSeconds?: number }
+) {
+  try {
+    const rows = await db
+      .select()
+      .from(adminProfiles)
+      .where(eq(adminProfiles.id, adminId))
+      .limit(1);
+
+    if (rows.length === 0) {
+      throw new AppError('Administrator profile not found.', 404);
+    }
+
+    const admin = rows[0];
+    if (!admin.passwordHash) {
+      throw new AppError('Administrator password hash is not initialized.', 400);
+    }
+
+    // Current password serves as mandatory server-side reauthentication before sensitive changes
+    if (!verifyPassword(data.currentPassword, admin.passwordHash)) {
+      throw new AppError('Current password is incorrect.', 401);
+    }
+
+    // Require reasonably recent session authentication (max 24 hours) in addition to currentPassword
+    if (
+      authContext?.recentAuthAtSeconds &&
+      Math.floor(Date.now() / 1000) - authContext.recentAuthAtSeconds > 24 * 60 * 60
+    ) {
+      throw new AppError('Your session is too old. Please sign in again before changing credentials.', 401);
+    }
+
+    const nextLoginId = data.loginId.trim().toLowerCase();
+    const currentLoginId = admin.loginId.trim().toLowerCase();
+    const loginIdChanged = nextLoginId !== currentLoginId;
+    const passwordChanged = Boolean(data.newPassword && data.newPassword.length > 0);
+
+    if (admin.mustChangePassword && !passwordChanged) {
+      throw new AppError('Please choose a new password to replace the temporary password.', 400);
+    }
+
+    if (!loginIdChanged && !passwordChanged) {
+      throw new AppError('Please enter a new Admin Login ID or a new password.', 400);
+    }
+
+    const now = new Date();
+    const nextTokenVersion = (admin.tokenVersion || 1) + 1;
+
+    const updateSet: Partial<typeof adminProfiles.$inferInsert> = {
+      loginId: nextLoginId,
+      tokenVersion: nextTokenVersion,
+      updatedAt: now,
+    };
+
+    if (passwordChanged && data.newPassword) {
+      updateSet.passwordHash = hashPassword(data.newPassword);
+      updateSet.passwordUpdatedAt = now;
+      updateSet.mustChangePassword = false;
+    }
+
+    const [updated] = await db
+      .update(adminProfiles)
+      .set(updateSet)
+      .where(eq(adminProfiles.id, admin.id))
+      .returning();
+
+    console.info(
+      '[ADMIN_AUTH_AUDIT]',
+      JSON.stringify({
+        event: 'admin_credentials_updated',
+        adminId: updated.id,
+        loginIdChanged,
+        passwordChanged,
+        tokenVersion: updated.tokenVersion,
+        at: now.toISOString(),
+      })
+    );
+
+    const token = signSessionToken(updated.id, updated.email, updated.tokenVersion);
+    return {
+      token,
+      profile: sanitizeAdminProfile(updated),
+    };
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    console.error('updateAdminCredentials error:', error);
+    throw new AppError('Failed to update administrator credentials.', 500, { cause: error });
+  }
+}
+
 export async function updateAdminPassword(
   adminId: string,
   data: { currentPassword: string; newPassword: string }
@@ -144,20 +231,42 @@ export async function updateAdminPassword(
       if (!verifyPassword(data.currentPassword, admin.passwordHash)) {
         throw new AppError('Current password is incorrect.', 401);
       }
+      if (data.newPassword === data.currentPassword) {
+        throw new AppError('New password must be different from your current password.', 400);
+      }
     }
 
+    const now = new Date();
     const nextHash = hashPassword(data.newPassword);
+    const nextTokenVersion = (admin.tokenVersion || 1) + 1;
+
     const [updated] = await db
       .update(adminProfiles)
       .set({
         passwordHash: nextHash,
-        passwordUpdatedAt: new Date(),
-        updatedAt: new Date(),
+        passwordUpdatedAt: now,
+        mustChangePassword: false,
+        tokenVersion: nextTokenVersion,
+        updatedAt: now,
       })
       .where(eq(adminProfiles.id, adminId))
       .returning();
 
-    return sanitizeAdminProfile(updated);
+    console.info(
+      '[ADMIN_AUTH_AUDIT]',
+      JSON.stringify({
+        event: 'admin_password_updated',
+        adminId: updated.id,
+        tokenVersion: updated.tokenVersion,
+        at: now.toISOString(),
+      })
+    );
+
+    const token = signSessionToken(updated.id, updated.email, updated.tokenVersion);
+    return {
+      token,
+      profile: sanitizeAdminProfile(updated),
+    };
   } catch (error) {
     if (error instanceof AppError) throw error;
     console.error('updateAdminPassword error:', error);
@@ -165,97 +274,27 @@ export async function updateAdminPassword(
   }
 }
 
-export async function addAuthorizedAdmin(data: {
+export async function addAuthorizedAdmin(_data: {
   email: string;
   fullName: string;
   role: 'admin' | 'super_admin';
 }) {
-  try {
-    const existing = await db
-      .select({ id: adminProfiles.id })
-      .from(adminProfiles)
-      .where(ilike(adminProfiles.email, data.email))
-      .limit(1);
-
-    if (existing.length > 0) {
-      throw new AppError('This email is already in the authorized administrators list.', 409);
-    }
-
-    const [created] = await db
-      .insert(adminProfiles)
-      .values({
-        email: data.email.toLowerCase(),
-        fullName: data.fullName,
-        role: data.role,
-        profilePicture: null,
-      })
-      .returning();
-
-    return sanitizeAdminProfile(created);
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    console.error('addAuthorizedAdmin error:', error);
-    throw new AppError('Failed to authorize administrator.', 500, { cause: error });
-  }
+  throw new AppError(
+    'Single-administrator policy is active. Additional administrator accounts cannot be created.',
+    403
+  );
 }
 
-export async function toggleAdminStatus(targetAdminId: string, currentAdminId: string) {
-  try {
-    if (targetAdminId === currentAdminId) {
-      throw new AppError('You cannot deactivate your own active administrator account.', 400);
-    }
-
-    const found = await db
-      .select()
-      .from(adminProfiles)
-      .where(eq(adminProfiles.id, targetAdminId))
-      .limit(1);
-    if (found.length === 0) {
-      throw new AppError('Administrator not found.', 404);
-    }
-
-    const [updated] = await db
-      .update(adminProfiles)
-      .set({
-        isActive: !found[0].isActive,
-        updatedAt: new Date(),
-      })
-      .where(eq(adminProfiles.id, targetAdminId))
-      .returning();
-
-    return sanitizeAdminProfile(updated);
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    console.error('toggleAdminStatus error:', error);
-    throw new AppError('Failed to update administrator status.', 500, { cause: error });
-  }
+export async function toggleAdminStatus(_targetAdminId: string, _currentAdminId: string) {
+  throw new AppError(
+    'Single-administrator policy is active. Administrator access status cannot be modified here.',
+    403
+  );
 }
 
-export async function deleteAuthorizedAdmin(targetAdminId: string, currentAdminId: string) {
-  try {
-    if (targetAdminId === currentAdminId) {
-      throw new AppError('You cannot delete your own active administrator account.', 400);
-    }
-
-    const [{ total }] = await db.select({ total: count() }).from(adminProfiles);
-    if (Number(total) <= 1) {
-      throw new AppError('Cannot delete the only remaining administrator account.', 409);
-    }
-
-    const found = await db
-      .select()
-      .from(adminProfiles)
-      .where(eq(adminProfiles.id, targetAdminId))
-      .limit(1);
-    if (found.length === 0) {
-      throw new AppError('Administrator not found.', 404);
-    }
-
-    await db.delete(adminProfiles).where(eq(adminProfiles.id, targetAdminId));
-    return { deleted: true, id: targetAdminId };
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    console.error('deleteAuthorizedAdmin error:', error);
-    throw new AppError('Failed to remove administrator.', 500, { cause: error });
-  }
+export async function deleteAuthorizedAdmin(_targetAdminId: string, _currentAdminId: string) {
+  throw new AppError(
+    'Single-administrator policy is active. The authorized administrator account cannot be removed.',
+    403
+  );
 }

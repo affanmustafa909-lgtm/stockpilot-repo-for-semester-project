@@ -119,9 +119,29 @@ export function DashboardLayout({ activePage, onNavigate, onOpenStorefront, chil
         setProfileOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSidebarOpen(false);
+        setNotifOpen(false);
+        setProfileOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [sidebarOpen]);
 
   const currentMeta = pageMeta[activePage];
   const initials = (adminProfile?.fullName || 'Admin')
@@ -137,7 +157,7 @@ export function DashboardLayout({ activePage, onNavigate, onOpenStorefront, chil
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+    <div className="min-h-screen overflow-x-clip bg-slate-50 text-slate-900 flex">
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
@@ -195,13 +215,26 @@ export function DashboardLayout({ activePage, onNavigate, onOpenStorefront, chil
           })}
         </nav>
 
-        <div className="border-t border-slate-800 p-3">
-          <div className="mb-2 px-3 py-2">
+        <div className="border-t border-slate-800 p-3 space-y-1.5">
+          <div className="mb-1 px-3 py-1.5">
             <p className="truncate text-xs font-semibold text-white">
               {adminProfile?.businessName || 'StockPilot General Store'}
             </p>
             <p className="truncate text-[11px] text-slate-400">{adminProfile?.email}</p>
           </div>
+          {onOpenStorefront && (
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarOpen(false);
+                onOpenStorefront();
+              }}
+              className="flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium text-emerald-300 transition-colors hover:bg-emerald-500/15 lg:hidden"
+            >
+              <ExternalLink className="h-4 w-4 shrink-0" />
+              <span>View Storefront</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={logout}
@@ -216,8 +249,8 @@ export function DashboardLayout({ activePage, onNavigate, onOpenStorefront, chil
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Navigation Bar */}
-        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="no-print sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
@@ -227,20 +260,20 @@ export function DashboardLayout({ activePage, onNavigate, onOpenStorefront, chil
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs text-slate-500">
+              <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500">
                 <span>StockPilot</span>
                 <span aria-hidden="true">/</span>
                 <span>{currentMeta.breadcrumb}</span>
                 <span aria-hidden="true">/</span>
                 <span className="font-medium text-slate-700">{currentMeta.title}</span>
               </div>
-              <h1 className="truncate text-lg font-bold tracking-tight text-slate-900">
+              <h1 className="truncate text-base sm:text-lg font-bold tracking-tight text-slate-900">
                 {currentMeta.title}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {onOpenStorefront && (
               <button
                 type="button"
@@ -268,7 +301,7 @@ export function DashboardLayout({ activePage, onNavigate, onOpenStorefront, chil
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white shadow-lg">
+                <div className="fixed inset-x-3 top-16 sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-80 rounded-xl border border-slate-200 bg-white shadow-lg">
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
                     <span className="text-sm font-semibold text-slate-900">Stock Alerts</span>
                     <span className="text-xs text-slate-500 tabular-nums">
@@ -356,7 +389,7 @@ export function DashboardLayout({ activePage, onNavigate, onOpenStorefront, chil
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg">
+                <div className="absolute right-0 mt-2 w-56 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg">
                   <div className="border-b border-slate-100 px-3.5 py-2">
                     <p className="truncate text-xs font-semibold text-slate-900">
                       {adminProfile?.fullName}

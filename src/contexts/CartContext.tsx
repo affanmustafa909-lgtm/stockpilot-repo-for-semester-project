@@ -114,6 +114,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       })();
     } else if (!currentId && prevCustomerIdRef.current) {
       prevCustomerIdRef.current = null;
+      setItems([]);
+      setAppliedCoupon(null);
     }
   }, [customer?.id]);
 
@@ -131,7 +133,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addToCart = useCallback(
-    (product: StorefrontProduct, qty = 1, openDrawer = true) => {
+    (product: StorefrontProduct, qty = 1, openDrawer = false) => {
       if (product.quantity <= 0) {
         showToast(`"${product.name}" is currently out of stock.`, 'error');
         return;

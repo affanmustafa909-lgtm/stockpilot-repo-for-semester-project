@@ -2,17 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  Eye,
+  EyeOff,
   KeyRound,
-  Plus,
+  Lock,
   ShieldCheck,
   Trash2,
   Upload,
-  UserCheck,
-  UserX,
 } from 'lucide-react';
-import { ConfirmDialog } from '../components/ui/ConfirmDialog.tsx';
 import { TableSkeleton } from '../components/ui/LoadingSkeleton.tsx';
-import { Modal } from '../components/ui/Modal.tsx';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import { useToast } from '../contexts/ToastContext.tsx';
 import { apiRequest } from '../services/apiClient.ts';
@@ -21,6 +19,7 @@ import { formatDate } from '../utils/formatters.ts';
 
 interface AdminListItem {
   id: string;
+  loginId?: string;
   email: string;
   fullName: string;
   role: string;
@@ -82,7 +81,7 @@ function compressAndEncodeImage(file: File): Promise<string> {
 }
 
 export function SettingsPage() {
-  const { refreshProfile, adminProfile } = useAuth();
+  const { refreshProfile, adminProfile, updateAdminSession } = useAuth();
   const { showToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -106,20 +105,15 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [savingPicture, setSavingPicture] = useState(false);
 
+  const [loginIdInput, setLoginIdInput] = useState('');
+  const [initialLoginId, setInitialLoginId] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [savingPassword, setSavingPassword] = useState(false);
-
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteName, setInviteName] = useState('');
-  const [inviteRole, setInviteRole] = useState<'admin' | 'super_admin'>('admin');
-  const [inviting, setInviting] = useState(false);
-
-  const [deleteAdminTarget, setDeleteAdminTarget] = useState<AdminListItem | null>(null);
-  const [deleteAdminError, setDeleteAdminError] = useState<string | null>(null);
-  const [deletingAdmin, setDeletingAdmin] = useState(false);
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [savingCredentials, setSavingCredentials] = useState(false);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -127,6 +121,8 @@ export function SettingsPage() {
       const data = await apiRequest<SettingsPayload>('/api/settings');
       setFullName(data.profile.fullName);
       setEmail(data.profile.email);
+      setLoginIdInput(data.profile.loginId || '');
+      setInitialLoginId(data.profile.loginId || '');
       setBusinessName(data.profile.businessName);
       setBusinessAddress(data.profile.businessAddress);
       setCity(data.profile.city || 'Sahiwal');
@@ -239,99 +235,86 @@ export function SettingsPage() {
     }
   };
 
-  const handleUpdatePassword = async (e: React.FormEvent) => {
+  const handleUpdateCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword !== confirmPassword) {
-      showToast('New password and confirmation do not match.', 'error');
-      return;
-    }
-    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+    const normalizedLoginId = loginIdInput.trim().toLowerCase();
+    if (normalizedLoginId.length < 3 || !/^[a-z0-9._@-]+$/.test(normalizedLoginId)) {
       showToast(
-        'Password must be at least 8 characters and include both letters and numbers.',
+        'Admin Login ID must be at least 3 characters (letters, numbers, dots, underscores, @, or hyphens).',
         'error'
       );
       return;
     }
 
-    setSavingPassword(true);
+    const loginIdChanged = normalizedLoginId !== initialLoginId.trim().toLowerCase();
+    const passwordChanged = Boolean(newPassword || confirmPassword);
+
+    if (!loginIdChanged && !passwordChanged) {
+      showToast('Enter a new Admin Login ID or a new password to save changes.', 'error');
+      return;
+    }
+
+    if (passwordChanged) {
+      if (newPassword !== confirmPassword) {
+        showToast('New password and confirmation do not match.', 'error');
+        return;
+      }
+      if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+        showToast(
+          'Password must be at least 8 characters and include both letters and numbers.',
+          'error'
+        );
+        return;
+      }
+      if (hasPasswordSet && newPassword === currentPassword) {
+        showToast('New password must be different from your current password.', 'error');
+        return;
+      }
+    }
+
+    setSavingCredentials(true);
     try {
-      await apiRequest('/api/settings/password', {
-        method: 'PUT',
-        body: JSON.stringify({
-          currentPassword: hasPasswordSet ? currentPassword : '',
-          newPassword,
-          confirmPassword,
-        }),
-      });
+      if (!hasPasswordSet) {
+        const res = await apiRequest<{ token: string; profile: AdminProfile }>(
+          '/api/settings/password',
+          {
+            method: 'PUT',
+            body: JSON.stringify({
+              currentPassword: '',
+              newPassword,
+              confirmPassword,
+            }),
+          }
+        );
+        updateAdminSession(res.token, res.profile);
+      } else {
+        const res = await apiRequest<{ token: string; profile: AdminProfile }>(
+          '/api/settings/admin-credentials',
+          {
+            method: 'PUT',
+            body: JSON.stringify({
+              currentPassword,
+              loginId: normalizedLoginId,
+              newPassword,
+              confirmPassword,
+            }),
+          }
+        );
+        updateAdminSession(res.token, res.profile);
+      }
+
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      await refreshProfile();
       await loadSettings();
-      showToast('Administrator password updated securely.', 'success');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update password.', 'error');
-    } finally {
-      setSavingPassword(false);
-    }
-  };
-
-  const handleInviteAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setInviting(true);
-    try {
-      await apiRequest('/api/settings/admins', {
-        method: 'POST',
-        body: JSON.stringify({
-          email: inviteEmail.trim(),
-          fullName: inviteName.trim(),
-          role: inviteRole,
-        }),
-      });
-      showToast(`Authorized ${inviteEmail.trim()} as StockPilot administrator.`, 'success');
-      setInviteOpen(false);
-      setInviteEmail('');
-      setInviteName('');
-      await loadSettings();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to authorize admin.', 'error');
-    } finally {
-      setInviting(false);
-    }
-  };
-
-  const handleToggleAdmin = async (admin: AdminListItem) => {
-    try {
-      await apiRequest(`/api/settings/admins/${admin.id}/toggle`, {
-        method: 'PATCH',
-      });
       showToast(
-        `${admin.fullName} is now ${admin.isActive ? 'deactivated' : 'active'}.`,
+        'Administrator credentials updated. Previous sessions have been invalidated.',
         'success'
       );
-      await loadSettings();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not update administrator.', 'error');
-    }
-  };
-
-  const handleConfirmDeleteAdmin = async () => {
-    if (!deleteAdminTarget) return;
-    setDeletingAdmin(true);
-    setDeleteAdminError(null);
-    try {
-      await apiRequest(`/api/settings/admins/${deleteAdminTarget.id}`, {
-        method: 'DELETE',
-      });
-      showToast(`Removed administrator "${deleteAdminTarget.fullName}".`, 'success');
-      setDeleteAdminTarget(null);
-      await loadSettings();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not remove administrator.';
-      setDeleteAdminError(msg);
-      showToast(msg, 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to update credentials.', 'error');
     } finally {
-      setDeletingAdmin(false);
+      setSavingCredentials(false);
     }
   };
 
@@ -445,15 +428,17 @@ export function SettingsPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  Email Address *
+                  Authorized Email Address (Locked)
                 </label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                />
+                <div className="relative mt-1.5">
+                  <input
+                    type="email"
+                    readOnly
+                    value={email}
+                    className="w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 pr-8 text-sm text-slate-600 focus:outline-none"
+                  />
+                  <Lock className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                </div>
               </div>
             </div>
 
@@ -595,14 +580,14 @@ export function SettingsPage() {
         </div>
 
         <div className="space-y-6">
-          {/* Password Management Card */}
+          {/* Admin Account (Login ID & Password) */}
           <div className="rounded-xl border border-slate-200 bg-white p-6">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">Password Management</h2>
+                <h2 className="text-base font-semibold text-slate-900">Admin Account</h2>
                 <p className="text-xs text-slate-500">
                   {hasPasswordSet
-                    ? `Security password configured${passwordUpdatedAt ? ` (updated ${formatDate(passwordUpdatedAt, dateFormat)})` : ''}.`
+                    ? `Update your Admin Login ID or password${passwordUpdatedAt ? ` (password updated ${formatDate(passwordUpdatedAt, dateFormat)})` : ''}. Saving rotates your active session and invalidates older tokens.`
                     : 'Set a dedicated security password stored with salted scrypt hashing.'}
                 </p>
               </div>
@@ -611,246 +596,202 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <form onSubmit={handleUpdatePassword} className="mt-5 space-y-4">
+            <form onSubmit={handleUpdateCredentials} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="settings-admin-login-id"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Admin Login ID *
+                </label>
+                <input
+                  id="settings-admin-login-id"
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={64}
+                  autoComplete="username"
+                  value={loginIdInput}
+                  onChange={(e) => setLoginIdInput(e.target.value)}
+                  placeholder="Enter admin login ID"
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Used on the Admin Access sign-in screen. Old Login ID stops working immediately after saving.
+                </p>
+              </div>
+
               {hasPasswordSet && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">
+                  <label
+                    htmlFor="settings-current-password"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
                     Current Password *
                   </label>
-                  <input
-                    type="password"
-                    required
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    placeholder="Enter current password"
-                    className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                  />
+                  <div className="relative mt-1.5">
+                    <input
+                      id="settings-current-password"
+                      type={showCurrentPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Required to confirm credential changes"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 pr-10 text-sm focus:border-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentPassword((prev) => !prev)}
+                      aria-label={showCurrentPassword ? 'Hide current password' : 'Show current password'}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
               )}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">
-                    New Password *
+                  <label
+                    htmlFor="settings-new-password"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    {hasPasswordSet ? 'New Password (optional)' : 'New Password *'}
                   </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Min 8 chars, letters & numbers"
-                    className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                  />
+                  <div className="relative mt-1.5">
+                    <input
+                      id="settings-new-password"
+                      type={showNewPassword ? 'text' : 'password'}
+                      required={!hasPasswordSet}
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder={
+                        hasPasswordSet
+                          ? 'Leave blank to keep password'
+                          : 'Min 8 chars, letters & numbers'
+                      }
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 pr-10 text-sm focus:border-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Confirm New Password *
+                  <label
+                    htmlFor="settings-confirm-password"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Confirm New Password
                   </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter new password"
-                    className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                  />
+                  <div className="relative mt-1.5">
+                    <input
+                      id="settings-confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      required={!hasPasswordSet || Boolean(newPassword)}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 pr-10 text-sm focus:border-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <p className="text-[11px] text-slate-500">
                   Minimum 8 characters including letters and numbers.
                 </p>
                 <button
                   type="submit"
-                  disabled={savingPassword}
+                  disabled={savingCredentials}
                   className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
-                  {savingPassword
+                  {savingCredentials
                     ? 'Updating...'
                     : hasPasswordSet
-                      ? 'Update Password'
+                      ? 'Save Admin Credentials'
                       : 'Set Password'}
                 </button>
               </div>
             </form>
           </div>
 
-          {/* Authorized Administrators Access Control */}
+          {/* Single Administrator Access Control */}
           <div className="rounded-xl border border-slate-200 bg-white p-6">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Authorized Administrators
+                  Authorized Administrator
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Manage active accounts and roles. Only listed active administrators can access StockPilot.
+                  Single-administrator security policy is active. Only this authorized account can
+                  enter the Admin Portal.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setInviteOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Authorize Admin
-              </button>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                <Lock className="h-3.5 w-3.5" />
+                Single Admin Locked
+              </span>
             </div>
 
             <div className="mt-4 divide-y divide-slate-100">
-              {admins.map((adm) => {
-                const isSelf = adm.id === adminProfile?.id;
-                return (
-                  <div key={adm.id} className="flex items-center justify-between gap-4 py-3.5">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                          {adm.fullName}
-                        </p>
-                        <span className="text-[11px] font-medium text-slate-500 capitalize">
-                          · {adm.role.replace('_', ' ')}
-                        </span>
-                      </div>
-                      <p className="truncate text-xs text-slate-500">{adm.email}</p>
-                      <p className="mt-0.5 text-[11px] text-slate-400">
-                        Added {formatDate(adm.createdAt, dateFormat)} ·{' '}
-                        {adm.hasSignedIn ? 'Verified Google account' : 'Pending first sign-in'}
+              {admins.map((adm) => (
+                <div key={adm.id} className="flex items-center justify-between gap-4 py-3.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {adm.fullName}
                       </p>
+                      <span className="text-[11px] font-medium text-slate-500 capitalize">
+                        · {adm.role.replace('_', ' ')}
+                      </span>
                     </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {adm.isActive ? (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                          <CheckCircle2 className="h-3 w-3" />
-                          Active
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                          Revoked
-                        </span>
-                      )}
-
-                      {!isSelf && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleAdmin(adm)}
-                            title={adm.isActive ? 'Revoke access' : 'Restore access'}
-                            className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
-                          >
-                            {adm.isActive ? (
-                              <UserX className="h-3.5 w-3.5 text-amber-600" />
-                            ) : (
-                              <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDeleteAdminError(null);
-                              setDeleteAdminTarget(adm);
-                            }}
-                            title="Remove administrator"
-                            aria-label={`Remove ${adm.fullName}`}
-                            className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
+                    <p className="truncate text-xs text-slate-600">
+                      Login ID: <span className="font-mono font-semibold text-slate-800">{adm.loginId || loginIdInput}</span>
+                    </p>
+                    <p className="truncate text-xs text-slate-500">{adm.email}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Configured {formatDate(adm.createdAt, dateFormat)} ·{' '}
+                      {adm.hasSignedIn ? 'Verified Google account' : 'Single-admin password auth'}
+                    </p>
                   </div>
-                );
-              })}
+
+                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 shrink-0">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Authorized
+                  </span>
+                </div>
+              ))}
             </div>
 
             <div className="mt-5 flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
               <p>
-                Authentication tokens and signed sessions are verified server-side on every API
-                call against this PostgreSQL administrator directory.
+                Public administrator registration, new admin invitations, and customer access to
+                admin routes are permanently blocked on the server.
               </p>
             </div>
           </div>
         </div>
       </div>
-
-      {/* Authorize Admin Modal */}
-      <Modal
-        open={inviteOpen}
-        onClose={() => setInviteOpen(false)}
-        title="Authorize New Administrator"
-        subtitle="Pre-approve a Google Workspace or Gmail account to sign into StockPilot."
-        maxWidth="md"
-      >
-        <form onSubmit={handleInviteAdmin} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">Full Name *</label>
-            <input
-              type="text"
-              required
-              value={inviteName}
-              onChange={(e) => setInviteName(e.target.value)}
-              placeholder="e.g. Usman Tariq"
-              className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">Google Email *</label>
-            <input
-              type="email"
-              required
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              placeholder="usman@stockpilot.pk"
-              className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">Role</label>
-            <select
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as typeof inviteRole)}
-              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-            >
-              <option value="admin">Admin</option>
-              <option value="super_admin">Super Admin</option>
-            </select>
-          </div>
-          <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
-            <button
-              type="button"
-              onClick={() => setInviteOpen(false)}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={inviting}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {inviting ? 'Authorizing...' : 'Authorize Admin'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      <ConfirmDialog
-        open={Boolean(deleteAdminTarget)}
-        onClose={() => {
-          setDeleteAdminTarget(null);
-          setDeleteAdminError(null);
-        }}
-        onConfirm={handleConfirmDeleteAdmin}
-        loading={deletingAdmin}
-        error={deleteAdminError}
-        title="Remove Administrator"
-        description={`Are you sure you want to remove "${deleteAdminTarget?.fullName}" (${deleteAdminTarget?.email}) from authorized administrators?`}
-        confirmLabel="Remove Admin"
-      />
     </div>
   );
 }

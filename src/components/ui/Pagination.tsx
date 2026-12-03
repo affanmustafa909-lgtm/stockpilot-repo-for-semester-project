@@ -14,7 +14,7 @@ export function Pagination({ page, totalPages, total, limit, onPageChange }: Pag
   const end = Math.min(total, page * limit);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 px-5 py-3.5 text-sm text-slate-600">
+    <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 px-4 py-3.5 text-sm text-slate-600 sm:gap-4 sm:px-5">
       <p className="tabular-nums">
         Showing <span className="font-semibold text-slate-900">{start}</span> to{' '}
         <span className="font-semibold text-slate-900">{end}</span> of{' '}
@@ -25,7 +25,7 @@ export function Pagination({ page, totalPages, total, limit, onPageChange }: Pag
           type="button"
           onClick={() => onPageChange(page - 1)}
           disabled={page <= 1}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
           Previous
@@ -37,7 +37,7 @@ export function Pagination({ page, totalPages, total, limit, onPageChange }: Pag
           type="button"
           onClick={() => onPageChange(page + 1)}
           disabled={page >= totalPages}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
         >
           Next
           <ChevronRight className="h-3.5 w-3.5" />

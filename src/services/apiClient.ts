@@ -71,6 +71,31 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   return data as T;
 }
 
+export async function fetchAdminBlob(path: string): Promise<Blob> {
+  const authHeaders = await getAuthHeaders();
+  const headers: Record<string, string> = {
+    Authorization: authHeaders.Authorization,
+  };
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      credentials: 'include',
+      headers,
+    });
+  } catch {
+    throw new ApiError('Network error while loading file.', 0);
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    const message =
+      data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
+        ? (data as { error: string }).error
+        : `Failed to fetch file (${response.status}).`;
+    throw new ApiError(message, response.status);
+  }
+  return response.blob();
+}
+
 export function buildQuery(params: Record<string, string | number | undefined | null>): string {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {

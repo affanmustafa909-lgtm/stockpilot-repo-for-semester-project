@@ -1,15 +1,36 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { publicApiRequest } from '../contexts/CustomerAuthContext.tsx';
 import type { Category, DeliveryZone, ShippingSettings, StoreRoute, StorefrontHomeData } from '../types/index.ts';
 import { StorefrontLayout } from './components/StorefrontLayout.tsx';
-import { StoreAccountPage } from './pages/StoreAccountPage.tsx';
-import { StoreAuthPage } from './pages/StoreAuthPage.tsx';
-import { StoreCartPage } from './pages/StoreCartPage.tsx';
-import { StoreCategoriesPage } from './pages/StoreCategoriesPage.tsx';
-import { StoreCheckoutPage } from './pages/StoreCheckoutPage.tsx';
 import { StoreHomePage } from './pages/StoreHomePage.tsx';
-import { StoreProductDetailPage } from './pages/StoreProductDetailPage.tsx';
-import { StoreShopPage } from './pages/StoreShopPage.tsx';
+
+const StoreShopPage = lazy(() =>
+  import('./pages/StoreShopPage.tsx').then((m) => ({ default: m.StoreShopPage }))
+);
+const StoreCategoriesPage = lazy(() =>
+  import('./pages/StoreCategoriesPage.tsx').then((m) => ({ default: m.StoreCategoriesPage }))
+);
+const StoreProductDetailPage = lazy(() =>
+  import('./pages/StoreProductDetailPage.tsx').then((m) => ({ default: m.StoreProductDetailPage }))
+);
+const StoreCartPage = lazy(() =>
+  import('./pages/StoreCartPage.tsx').then((m) => ({ default: m.StoreCartPage }))
+);
+const StoreCheckoutPage = lazy(() =>
+  import('./pages/StoreCheckoutPage.tsx').then((m) => ({ default: m.StoreCheckoutPage }))
+);
+const StoreAuthPage = lazy(() =>
+  import('./pages/StoreAuthPage.tsx').then((m) => ({ default: m.StoreAuthPage }))
+);
+const StoreAccountPage = lazy(() =>
+  import('./pages/StoreAccountPage.tsx').then((m) => ({ default: m.StoreAccountPage }))
+);
+const StoreInfoPage = lazy(() =>
+  import('./pages/StoreInfoPage.tsx').then((m) => ({ default: m.StoreInfoPage }))
+);
+const AiShoppingAssistant = lazy(() =>
+  import('./components/AiShoppingAssistant.tsx').then((m) => ({ default: m.AiShoppingAssistant }))
+);
 
 interface StorefrontShellProps {
   route: StoreRoute;
@@ -57,56 +78,76 @@ export function StorefrontShell({ route, onNavigate, onOpenAdmin }: StorefrontSh
       shipping={shipping}
       storeInfo={homeData?.store || null}
     >
-      {route.page === 'home' && (
-        <StoreHomePage homeData={homeData} loading={loading} onNavigate={onNavigate} />
-      )}
-      {route.page === 'shop' && (
-        <StoreShopPage
-          initialCategoryId={route.categoryId}
-          initialSearch={route.search}
-          initialFilter={route.filter}
-          categories={categories}
-          currency={currency}
-          onNavigate={onNavigate}
-        />
-      )}
-      {route.page === 'categories' && (
-        <StoreCategoriesPage categories={categories} loading={loading} onNavigate={onNavigate} />
-      )}
-      {route.page === 'product' && (
-        <StoreProductDetailPage
-          productId={route.productId}
-          currency={currency}
-          onNavigate={onNavigate}
-        />
-      )}
-      {route.page === 'cart' && (
-        <StoreCartPage
-          deliveryZones={deliveryZones}
-          shipping={shipping}
-          currency={currency}
-          onNavigate={onNavigate}
-        />
-      )}
-      {route.page === 'checkout' && (
-        <StoreCheckoutPage
-          deliveryZones={deliveryZones}
-          shipping={shipping}
-          currency={currency}
-          onNavigate={onNavigate}
-        />
-      )}
-      {route.page === 'auth' && (
-        <StoreAuthPage initialMode={route.mode} onNavigate={onNavigate} />
-      )}
-      {route.page === 'account' && (
-        <StoreAccountPage
-          initialTab={route.tab}
-          initialOrderId={route.orderId}
-          currency={currency}
-          onNavigate={onNavigate}
-        />
-      )}
+      <Suspense
+        fallback={
+          <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+            <div className="h-72 animate-pulse rounded-3xl bg-slate-200/70" />
+          </div>
+        }
+      >
+        {route.page === 'home' && (
+          <StoreHomePage homeData={homeData} loading={loading} onNavigate={onNavigate} />
+        )}
+        {route.page === 'shop' && (
+          <StoreShopPage
+            initialCategoryId={route.categoryId}
+            initialSearch={route.search}
+            initialFilter={route.filter}
+            categories={categories}
+            currency={currency}
+            onNavigate={onNavigate}
+          />
+        )}
+        {route.page === 'categories' && (
+          <StoreCategoriesPage categories={categories} loading={loading} onNavigate={onNavigate} />
+        )}
+        {route.page === 'product' && (
+          <StoreProductDetailPage
+            productId={route.productId}
+            currency={currency}
+            onNavigate={onNavigate}
+          />
+        )}
+        {route.page === 'cart' && (
+          <StoreCartPage
+            deliveryZones={deliveryZones}
+            shipping={shipping}
+            currency={currency}
+            onNavigate={onNavigate}
+          />
+        )}
+        {route.page === 'checkout' && (
+          <StoreCheckoutPage
+            deliveryZones={deliveryZones}
+            shipping={shipping}
+            currency={currency}
+            onNavigate={onNavigate}
+          />
+        )}
+        {route.page === 'auth' && (
+          <StoreAuthPage initialMode={route.mode} onNavigate={onNavigate} />
+        )}
+        {route.page === 'account' && (
+          <StoreAccountPage
+            initialTab={route.tab}
+            initialOrderId={route.orderId}
+            currency={currency}
+            onNavigate={onNavigate}
+          />
+        )}
+        {route.page === 'info' && (
+          <StoreInfoPage
+            slug={route.slug}
+            shipping={shipping}
+            storeInfo={homeData?.store || null}
+            onNavigate={onNavigate}
+          />
+        )}
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <AiShoppingAssistant currency={currency} onNavigate={onNavigate} />
+      </Suspense>
     </StorefrontLayout>
   );
 }
