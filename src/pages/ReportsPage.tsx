@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Printer, RefreshCw } from 'lucide-react';
+import { Download, FileSpreadsheet, Printer, RefreshCw } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -27,6 +27,11 @@ import {
   formatDate,
   formatNumber,
 } from '../utils/formatters.ts';
+import {
+  downloadReportCsv,
+  downloadReportPdf,
+  printReportDocument,
+} from '../utils/reportExport.ts';
 
 const CHART_COLORS = ['#059669', '#0f172a', '#2563eb', '#d97706', '#64748b'];
 
@@ -41,6 +46,7 @@ export function ReportsPage() {
   const [toDate, setToDate] = useState('');
   const [data, setData] = useState<ReportsData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [exportingType, setExportingType] = useState<'print' | 'pdf' | 'csv' | null>(null);
 
   const loadReports = useCallback(async () => {
     setLoading(true);
@@ -62,6 +68,59 @@ export function ReportsPage() {
   useEffect(() => {
     loadReports();
   }, [loadReports]);
+
+  const handlePrintReport = async () => {
+    if (!data) {
+      showToast('Report data is still loading.', 'error');
+      return;
+    }
+    setExportingType('print');
+    try {
+      const mode = await printReportDocument(data, { currency, dateFormat, adminProfile });
+      if (mode === 'pdf_fallback') {
+        showToast(
+          'Print dialog is blocked in embedded preview — downloaded print-ready PDF instead.',
+          'info'
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not print report.', 'error');
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!data) {
+      showToast('Report data is still loading.', 'error');
+      return;
+    }
+    setExportingType('pdf');
+    try {
+      const filename = await downloadReportPdf(data, { currency, dateFormat, adminProfile });
+      showToast(`Downloaded ${filename}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to download PDF report.', 'error');
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  const handleDownloadCsv = () => {
+    if (!data) {
+      showToast('Report data is still loading.', 'error');
+      return;
+    }
+    setExportingType('csv');
+    try {
+      const filename = downloadReportCsv(data, { currency, dateFormat, adminProfile });
+      showToast(`Downloaded ${filename}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to download CSV report.', 'error');
+    } finally {
+      setExportingType(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -113,22 +172,42 @@ export function ReportsPage() {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={loadReports}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            onClick={handleDownloadCsv}
+            disabled={loading || !data || exportingType !== null}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            <Printer className="h-4 w-4" />
-            Print Report
+            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+            {exportingType === 'csv' ? 'Exporting...' : 'Download CSV'}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={loading || !data || exportingType !== null}
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {exportingType === 'pdf' ? 'Generating PDF...' : 'Download PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={handlePrintReport}
+            disabled={loading || !data || exportingType !== null}
+            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            {exportingType === 'print' ? 'Preparing...' : 'Print Report'}
           </button>
         </div>
       </div>
@@ -136,7 +215,7 @@ export function ReportsPage() {
       {loading || !data ? (
         <DashboardSkeleton />
       ) : (
-        <div className="space-y-6">
+        <div className="print-container space-y-6">
           {/* Print Heading */}
           <div className="hidden print-only border-b border-slate-200 pb-4">
             <h2 className="text-xl font-bold text-slate-900">

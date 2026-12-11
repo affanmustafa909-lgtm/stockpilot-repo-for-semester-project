@@ -1,71 +1,72 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Logo } from './components/ui/Logo.tsx';
 import { AuthProvider, useAuth } from './contexts/AuthContext.tsx';
 import { CartProvider } from './contexts/CartContext.tsx';
 import { CustomerAuthProvider } from './contexts/CustomerAuthContext.tsx';
 import { ToastProvider } from './contexts/ToastContext.tsx';
 import type { NavPage, StoreRoute } from './types/index.ts';
+import { RouteErrorBoundary, lazyWithRetry } from './utils/lazyWithRetry.tsx';
 
-const StorefrontShell = lazy(() =>
+const StorefrontShell = lazyWithRetry(() =>
   import('./storefront/StorefrontShell.tsx').then((m) => ({ default: m.StorefrontShell }))
 );
-const DashboardLayout = lazy(() =>
+const DashboardLayout = lazyWithRetry(() =>
   import('./layouts/DashboardLayout.tsx').then((m) => ({ default: m.DashboardLayout }))
 );
-const LoginPage = lazy(() =>
+const LoginPage = lazyWithRetry(() =>
   import('./pages/LoginPage.tsx').then((m) => ({ default: m.LoginPage }))
 );
-const ForcePasswordChangeScreen = lazy(() =>
+const ForcePasswordChangeScreen = lazyWithRetry(() =>
   import('./components/auth/ForcePasswordChangeScreen.tsx').then((m) => ({
     default: m.ForcePasswordChangeScreen,
   }))
 );
-const DashboardPage = lazy(() =>
+const DashboardPage = lazyWithRetry(() =>
   import('./pages/DashboardPage.tsx').then((m) => ({ default: m.DashboardPage }))
 );
-const ProductsPage = lazy(() =>
+const ProductsPage = lazyWithRetry(() =>
   import('./pages/ProductsPage.tsx').then((m) => ({ default: m.ProductsPage }))
 );
-const CategoriesPage = lazy(() =>
+const CategoriesPage = lazyWithRetry(() =>
   import('./pages/CategoriesPage.tsx').then((m) => ({ default: m.CategoriesPage }))
 );
-const SuppliersPage = lazy(() =>
+const SuppliersPage = lazyWithRetry(() =>
   import('./pages/SuppliersPage.tsx').then((m) => ({ default: m.SuppliersPage }))
 );
-const PurchasesPage = lazy(() =>
+const PurchasesPage = lazyWithRetry(() =>
   import('./pages/PurchasesPage.tsx').then((m) => ({ default: m.PurchasesPage }))
 );
-const SalesPage = lazy(() =>
+const SalesPage = lazyWithRetry(() =>
   import('./pages/SalesPage.tsx').then((m) => ({ default: m.SalesPage }))
 );
-const InvoicesPage = lazy(() =>
+const InvoicesPage = lazyWithRetry(() =>
   import('./pages/InvoicesPage.tsx').then((m) => ({ default: m.InvoicesPage }))
 );
-const InventoryPage = lazy(() =>
+const InventoryPage = lazyWithRetry(() =>
   import('./pages/InventoryPage.tsx').then((m) => ({ default: m.InventoryPage }))
 );
-const ReportsPage = lazy(() =>
+const ReportsPage = lazyWithRetry(() =>
   import('./pages/ReportsPage.tsx').then((m) => ({ default: m.ReportsPage }))
 );
-const OnlineStorePage = lazy(() =>
+const OnlineStorePage = lazyWithRetry(() =>
   import('./pages/OnlineStorePage.tsx').then((m) => ({ default: m.OnlineStorePage }))
 );
-const OnlineOrdersPage = lazy(() =>
+const OnlineOrdersPage = lazyWithRetry(() =>
   import('./pages/OnlineOrdersPage.tsx').then((m) => ({ default: m.OnlineOrdersPage }))
 );
-const CustomersPage = lazy(() =>
+const CustomersPage = lazyWithRetry(() =>
   import('./pages/CustomersPage.tsx').then((m) => ({ default: m.CustomersPage }))
 );
-const DeliveryZonesPage = lazy(() =>
+const DeliveryZonesPage = lazyWithRetry(() =>
   import('./pages/DeliveryZonesPage.tsx').then((m) => ({ default: m.DeliveryZonesPage }))
 );
-const ShippingSettingsPage = lazy(() =>
+const ShippingSettingsPage = lazyWithRetry(() =>
   import('./pages/ShippingSettingsPage.tsx').then((m) => ({ default: m.ShippingSettingsPage }))
 );
-const CouponsPage = lazy(() =>
+const CouponsPage = lazyWithRetry(() =>
   import('./pages/CouponsPage.tsx').then((m) => ({ default: m.CouponsPage }))
 );
-const SettingsPage = lazy(() =>
+const SettingsPage = lazyWithRetry(() =>
   import('./pages/SettingsPage.tsx').then((m) => ({ default: m.SettingsPage }))
 );
 
@@ -343,7 +344,9 @@ export default function App() {
     <ToastProvider>
       <CustomerAuthProvider>
         <CartProvider>
-          <DualAppRouter />
+          <RouteErrorBoundary>
+            <DualAppRouter />
+          </RouteErrorBoundary>
         </CartProvider>
       </CustomerAuthProvider>
     </ToastProvider>

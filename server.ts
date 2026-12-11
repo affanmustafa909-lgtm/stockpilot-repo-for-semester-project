@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { requireSameOriginOnCookieMutations } from './server/middleware/csrf.ts';
 import { apiRouter } from './server/routes/api.ts';
 import { storeRouter } from './server/routes/storeRoutes.ts';
-import { logAssistantProviderStartupStatus } from './server/services/assistantService.ts';
+import {
+  getAssistantProviderConfigStatus,
+  logAssistantProviderStartupStatus,
+} from './server/services/assistantService.ts';
 
 dotenv.config();
 
@@ -27,7 +30,15 @@ async function startServer() {
   app.use(express.json({ limit: '3mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'StockPilot' });
+    const aiStatus = getAssistantProviderConfigStatus();
+    res.json({
+      ok: true,
+      service: 'StockPilot',
+      ai: {
+        grokConfigured: aiStatus.grokConfigured,
+        geminiConfigured: aiStatus.geminiConfigured,
+      },
+    });
   });
 
   app.use('/api', requireSameOriginOnCookieMutations);

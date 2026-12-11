@@ -1,5 +1,6 @@
 import type { OnlineOrderDetail, SaleDetail } from '../types/index.ts';
 import { formatCurrency, formatDateTime } from './formatters.ts';
+import { triggerBlobDownload } from './reportExport.ts';
 
 export async function downloadInvoicePdf(
   invoice: SaleDetail,
@@ -188,7 +189,7 @@ export async function downloadInvoicePdf(
     { align: 'center' }
   );
 
-  doc.save(`${invoice.invoiceNumber}.pdf`);
+  triggerBlobDownload(doc.output('blob'), `${invoice.invoiceNumber}.pdf`);
 }
 
 export async function downloadOnlineOrderPdf(order: OnlineOrderDetail, currency = 'PKR') {
@@ -369,6 +370,6 @@ export async function downloadOnlineOrderPdf(order: OnlineOrderDetail, currency 
     { align: 'center' }
   );
 
-  doc.save(`${order.orderNumber}.pdf`);
+  triggerBlobDownload(doc.output('blob'), `${order.orderNumber}.pdf`);
 }
 

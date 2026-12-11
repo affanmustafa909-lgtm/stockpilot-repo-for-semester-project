@@ -73,9 +73,14 @@
 }
 
 @media print {
-  body {
+  html,
+  body,
+  #root,
+  main {
     background: #ffffff !important;
     color: #0f172a !important;
+    overflow: visible !important;
+    height: auto !important;
   }
 
   .no-print {
@@ -93,5 +98,6 @@
     padding: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
+    overflow: visible !important;
   }
 }

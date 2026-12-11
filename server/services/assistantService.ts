@@ -1762,6 +1762,7 @@ async function callGeminiFallbackFlow(params: {
     Date.now() < geminiPrimaryCooldownUntil && availableModels.includes(GEMINI_SECONDARY_MODEL);
 
   let activeModel = preferSecondaryOnly ? GEMINI_SECONDARY_MODEL : availableModels[0];
+  let primaryReturned404 = false;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     let response;
@@ -1819,6 +1820,7 @@ async function callGeminiFallbackFlow(params: {
           if (isTransientOrModelFallback) {
             lastTransientErr = err;
             if (modelName === GEMINI_PRIMARY_MODEL) {
+              if (errStatus === 404) primaryReturned404 = true;
               geminiPrimaryCooldownUntil = Date.now() + GEMINI_PRIMARY_COOLDOWN_MS;
             }
             if (isTimeout) break;
@@ -1831,6 +1833,9 @@ async function callGeminiFallbackFlow(params: {
     }
 
     if (!response) {
+      if (!primaryReturned404) {
+        geminiPrimaryCooldownUntil = 0;
+      }
       if (lastTransientErr) throw lastTransientErr;
       throw new AppError('Gemini fallback returned an empty response.', 502);
     }

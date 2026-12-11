@@ -1,34 +1,35 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { publicApiRequest } from '../contexts/CustomerAuthContext.tsx';
 import type { Category, DeliveryZone, ShippingSettings, StoreRoute, StorefrontHomeData } from '../types/index.ts';
+import { lazyWithRetry } from '../utils/lazyWithRetry.tsx';
 import { StorefrontLayout } from './components/StorefrontLayout.tsx';
 import { StoreHomePage } from './pages/StoreHomePage.tsx';
 
-const StoreShopPage = lazy(() =>
+const StoreShopPage = lazyWithRetry(() =>
   import('./pages/StoreShopPage.tsx').then((m) => ({ default: m.StoreShopPage }))
 );
-const StoreCategoriesPage = lazy(() =>
+const StoreCategoriesPage = lazyWithRetry(() =>
   import('./pages/StoreCategoriesPage.tsx').then((m) => ({ default: m.StoreCategoriesPage }))
 );
-const StoreProductDetailPage = lazy(() =>
+const StoreProductDetailPage = lazyWithRetry(() =>
   import('./pages/StoreProductDetailPage.tsx').then((m) => ({ default: m.StoreProductDetailPage }))
 );
-const StoreCartPage = lazy(() =>
+const StoreCartPage = lazyWithRetry(() =>
   import('./pages/StoreCartPage.tsx').then((m) => ({ default: m.StoreCartPage }))
 );
-const StoreCheckoutPage = lazy(() =>
+const StoreCheckoutPage = lazyWithRetry(() =>
   import('./pages/StoreCheckoutPage.tsx').then((m) => ({ default: m.StoreCheckoutPage }))
 );
-const StoreAuthPage = lazy(() =>
+const StoreAuthPage = lazyWithRetry(() =>
   import('./pages/StoreAuthPage.tsx').then((m) => ({ default: m.StoreAuthPage }))
 );
-const StoreAccountPage = lazy(() =>
+const StoreAccountPage = lazyWithRetry(() =>
   import('./pages/StoreAccountPage.tsx').then((m) => ({ default: m.StoreAccountPage }))
 );
-const StoreInfoPage = lazy(() =>
+const StoreInfoPage = lazyWithRetry(() =>
   import('./pages/StoreInfoPage.tsx').then((m) => ({ default: m.StoreInfoPage }))
 );
-const AiShoppingAssistant = lazy(() =>
+const AiShoppingAssistant = lazyWithRetry(() =>
   import('./components/AiShoppingAssistant.tsx').then((m) => ({ default: m.AiShoppingAssistant }))
 );
 
